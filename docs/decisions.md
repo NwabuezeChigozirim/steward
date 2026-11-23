@@ -198,3 +198,10 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | D84 | `doctor` runs on a timer every few hours, keeps its latest result, and every agent session starts with one line summarising it next to the to-do line; `steward status` shows it. |
 | D85 | `steward reboot` runs preflight checks, reboots at a time the operator chooses, then verifies containers are healthy and routes answer, and records the result. Always with the operator's approval. |
 | D86 | Safe automatic fixes, logged: cap the system journal and remove dangling Docker images; never restart services. Not chosen: an outside uptime monitor. |
+
+### skills
+
+| # | Decision |
+|---|---|
+| D87 | `agents.json` lists the skills Steward renders for each agent, without enforcement: skills and plugins installed by other means are left alone and not checked. |
+| D88 | No vetting of third-party skills and plugins. Not chosen: evals for Steward's own skills, project-level skills, and a keep-or-remove pass over existing skills during the migration. D27 and D28 still apply: the full pstack install is retired at migration and the adapted set ships with Steward. |
