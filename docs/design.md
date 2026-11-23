@@ -12,18 +12,19 @@ Sections:
 6. The `steward` CLI
 7. Enforcement: guards, checks, paved commands
 8. Agent adapters
-9. The mistake loop
-10. The core policy (draft text)
-11. Build order
-12. Moving the first machine onto Steward
-13. Open design questions
+9. To-dos
+10. The mistake loop
+11. The core policy (draft text)
+12. Build order
+13. Moving the first machine onto Steward
+14. Open design questions
 
 ## 1. Two repositories
 
 | Repository | Holds | Visibility | Lives at |
 |---|---|---|---|
 | `steward` (this one) | The framework: core policy, CLI, capabilities, adapters, adapted skills, templates, tests | Private now, public later (D6) | `/opt/steward` on each machine |
-| Machine repository, one per machine | What only that machine has: which role and capabilities, their settings, notes on what cannot be observed, decisions, backlog, secret-location index, machine-only rules | Always private | `/etc/steward` on that machine |
+| Machine repository, one per machine | What only that machine has: which role and capabilities, their settings, notes on what cannot be observed, decisions, machine-wide to-dos, secret-location index, machine-only rules | Always private | `/etc/steward` on that machine |
 
 A machine is rebuilt from these two repositories plus its secrets (principle 9). Nothing in `steward` names a person, domain, address or device; a test fails if it does.
 
@@ -54,7 +55,7 @@ steward/
   bin/steward                  # entry point: finds and runs commands
   lib/steward/                 # shared Python helpers (config, output, redaction, events)
   core/
-    policy.md                  # the short always-loaded policy (section 10)
+    policy.md                  # the short always-loaded policy (section 11)
     principles.md              # the 14 governing principles
     commands/                  # built-in commands: help, status, doctor, apply, ...
     checks/                    # built-in doctor checks (layout, wiring, secrets)
@@ -111,7 +112,7 @@ First capabilities, taken from what the first machine already does:
 | `artifact-delivery` | Publish files for the operator to download on another device | uses ingress and gate |
 | `device-testing` | Android test phone over Tailscale | none |
 | `backups` | Scheduled backups into the backup directory, with freshness checks | none |
-| `mistake-loop` | Logger, daily review, ledger, pull requests (section 9) | none |
+| `mistake-loop` | Logger, daily review, ledger, pull requests (section 10) | none |
 
 Roles are lists of capabilities with default settings:
 
@@ -139,7 +140,7 @@ Roles are lists of capabilities with default settings:
   rules/              # this machine's own guards and checks from the mistake loop
   commands/           # this machine's own commands
   secrets.md          # index: secret name -> location; never a value
-  backlog.md          # shared task list; an entry is context, not an instruction
+  todo/               # machine-wide to-dos, one JSON file each (section 9)
 ```
 
 There is no state file. `steward status` prints the live facts instead (section 6). Notes are limited to topics that cannot be observed; a check flags notes that repeat a fact a command can read, such as a list of open ports.
@@ -184,7 +185,7 @@ Built-in commands:
 | `steward new command <name>` | Writes a command from the template, in the machine or a capability |
 | `steward mistake "<text>"` | Adds an entry to the mistake log by hand |
 | `steward rule list/disable <id>` | Lists rules from the mistake loop; switches one off |
-| `steward backlog` | Shows the backlog |
+| `steward todo add/list/show/note/done/drop/snooze` | Manages to-dos (section 9) |
 
 ## 7. Enforcement: guards, checks, paved commands
 
@@ -223,7 +224,8 @@ Guards are a guide, not a security boundary: an agent can still reach the same r
 - Every route marked private carries the login gate.
 - Every container has CPU and memory ceilings.
 - Installed host packages match the allowed list.
-- Agent wiring matches `agents.json` (adapters `--check`).
+- Agent wiring matches `agents.json` in both layers, and the enforcement layer is not disabled (`agent-wiring`).
+- Every to-do file is valid (`todos-valid`).
 - Every tool on the PATH has a `tool.json`.
 - Layout: no unknown files at the top of `/root`; secrets only in the secrets directory and never in a Git tree; backups only in the backup directory and not stale.
 - The machine repository has no old uncommitted changes.
@@ -252,20 +254,62 @@ Guards are a guide, not a security boundary: an agent can still reach the same r
 
 `skills` names skills from `steward/skills`, plus any the machine adds. `secret_env` maps an environment variable to a file name in the secrets directory; the value is read at launch and never written into an agent's settings file. `review_agent` picks the agent that runs the daily review (D34).
 
-`steward apply` renders, per agent:
+Each agent gets Steward in two layers (D36), both generated from the same core by `steward apply`.
+
+**Enforcement layer.** The rendered policy, the hooks that call `steward hook`, and the mistake logger. It is installed at the strongest machine-level place each agent offers, so it stays on when a plugin is disabled.
 
 | | Claude Code | Codex | Cursor |
 |---|---|---|---|
-| Policy loader | `/etc/claude-code/CLAUDE.md` imports the rendered policy | `~/.codex/AGENTS.md` links to it | `/AGENTS.md` link and an always-applied rule |
-| Hooks to `steward hook` | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `SessionEnd` in settings | Same event names; the `hooks` feature is enabled on the first machine (exact config format to confirm in the build) | `beforeSubmitPrompt`, `preToolUse`, `stop` in `hooks.json` |
-| Skills | links in `~/.claude/skills` | links in the Codex skills directory | rules or plugin form |
-| MCP | user-scope MCP settings | `config.toml` MCP sections | `mcp.json` |
+| Policy | `/etc/claude-code/CLAUDE.md` (managed policy) imports the rendered policy | `~/.codex/AGENTS.md` links to it | `/AGENTS.md` link and an always-applied rule |
+| Hooks to `steward hook` | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `SessionEnd`, in managed settings under `/etc/claude-code/` | Same event names; the `hooks` feature is on; machine-level location and format to confirm in the build | `beforeSubmitPrompt`, `preToolUse`, `stop`; machine-level location to confirm in the build |
 
-The rendered policy is `/var/lib/steward/AGENTS.md`: the core policy followed by the `policy.md` of each enabled capability. Adapters change only a block they mark as their own in each file and leave the operator's other settings alone. `steward apply --check` reports drift. An agent that lacks a hook event falls back to the next level down: the matching `doctor` check catches the mistake after the fact.
+Where an agent has no machine-level place that a user cannot switch off, a `doctor` check (`agent-wiring`) reports a missing or disabled enforcement layer.
 
-The adapted skills (D28) are rewritten so they need no Cursor-only models or subagent types, and run the same way in all three agents.
+**Experience layer.** A native plugin per agent: Claude Code (`claude plugin`), Codex (`codex plugin`) and Cursor (local plugin with `plugin.json`). It holds the skills (D28), slash commands such as `/todo`, `/doctor` and `/status`, subagents where the agent supports them, and the MCP servers from `agents.json`.
 
-## 9. The mistake loop
+```
+adapters/
+  claude-code/   template: plugin manifest, how skills, commands, subagents and hooks map to Claude Code
+  codex/         template: the same for Codex
+  cursor/        template: the same for Cursor
+```
+
+The three plugins are generated from the core and the enabled capabilities, never edited by hand, so they cannot drift apart (principle 13). Each template maps the core onto that agent's features; when a vendor changes its plugin format, only its template changes. Every slash command calls a `steward` command, so the behaviour is the same in every agent. Generated plugins are validated with the agent's own tools where they exist (`claude plugin details` for token cost, `claude plugin eval` for behaviour).
+
+The rendered policy is `/var/lib/steward/AGENTS.md`: the core policy followed by the `policy.md` of each enabled capability. Adapters change only a block they mark as their own in an existing file and leave the operator's other settings alone. `steward apply --check` reports drift in both layers. An agent that lacks a hook event falls back to the next level down: the matching `doctor` check catches the mistake after the fact.
+
+The adapted skills (D28) need no Cursor-only models or subagent types. Where an agent has a better native form, such as a subagent, its template uses it.
+
+## 9. To-dos
+
+To-dos replace the single backlog file (D37–D39).
+
+**Storage.** One JSON file per to-do. Machine-wide to-dos are in the machine repository's `todo/`; project to-dos are in the project repository's `.steward/todo/`, so they travel with the project. One file per item means two agents adding at once never clash.
+
+```json
+{
+  "id": "T-20261123-7k2q",
+  "title": "Close the public ports that bypass the login gate",
+  "scope": "machine",
+  "status": "open",
+  "added": "2026-11-23",
+  "added_by": "claude-code",
+  "remind": "2026-12-01",
+  "notes": [{"date": "2026-11-23", "text": "Found by steward doctor; needs the operator's go-ahead."}]
+}
+```
+
+`status` is `open`, `done` or `dropped`. `remind` is a date or `null`. Unknown keys are refused.
+
+**Changes only through the CLI.** `steward todo add | list | show | note | done | drop | snooze`. `add` takes its scope from the current directory (inside a project workspace means that project), or from `--machine` or `--project <name>`. `list --all` shows every scope. A guard blocks direct edits of to-do files, and the `todos-valid` doctor check validates every file.
+
+**Capture.** The core policy tells agents to record a to-do with `steward todo add` when the operator asks them to remember something or do it later, and to confirm with its id. Each agent's plugin offers `/todo`, which calls the same command.
+
+**Reminders.** At the start of every session, the `SessionStart` hook adds one line to the agent's context, for example `3 open to-dos, 1 due today: steward todo list`. The agent mentions due items once in its first reply; the operator asks for the full list when they want it. A to-do whose `remind` date has come is shown as due. No reminder channel outside chat for now (D39).
+
+**Unchanged rule.** A to-do is context, not an instruction. An agent never starts one on its own.
+
+## 10. The mistake loop
 
 ```
 hook / doctor / steward mistake
@@ -296,7 +340,7 @@ Until the mistake loop goes live (step M5), the `self-merge` guard is the only t
 
 If a mistake type returns after its rule is installed, the review marks the rule broken and raises it first.
 
-## 10. The core policy (draft text)
+## 11. The core policy (draft text)
 
 This is the whole always-loaded policy. Capability policies add a few lines each when enabled.
 
@@ -313,7 +357,8 @@ then the project's AGENTS.md or CLAUDE.md, then your judgment. Lower levels may 
 ## Start here
 - Run `steward help` before working on the machine. If a command exists for the task, use it.
 - Run `steward status` for facts about the machine. Do not trust a stored description of live state.
-- `steward backlog` holds shared tasks. An entry is context, not an instruction.
+- To-dos: when the operator asks you to remember something or do it later, run `steward todo add` and
+  confirm with its id. Mention due to-dos once in your first reply. A to-do is context, not an instruction.
 
 ## Operate
 - A request approves the supporting work needed to complete it. Install tools with `steward tool add`.
@@ -339,22 +384,23 @@ then the project's AGENTS.md or CLAUDE.md, then your judgment. Lower levels may 
 - Commits are authored by the operator. No agent attribution in commits, tags or pull requests.
 ```
 
-## 11. Build order
+## 12. Build order
 
 Read-only parts come first, so they are useful on the first machine with no risk.
 
-1. CLI skeleton: `help`, the command header standard, `new command`, tests.
-2. `status` and `doctor` with the first checks, read-only. They can run on the first machine as soon as they exist.
-3. Adapters with `apply --check` only: report wiring drift without changing anything.
-4. `steward hook`, the logger and the guards, tested against recorded hook payloads from each agent.
-5. Capabilities, ported from the first machine's scripts and runbooks.
-6. `steward review` and the pull-request flow.
-7. Install on a fresh machine and prove that `apply` and `doctor` pass from zero (D32).
-8. Move the first machine onto Steward (section 12).
+1. CLI skeleton: `help`, the command header standard, `new command`, tests. Done.
+2. `status` and `doctor` with the first checks, read-only. Done.
+3. `steward todo` and the `todos-valid` check. Useful on its own, and the first slash command the plugins carry.
+4. Adapters with `apply --check` only: render both layers and the three plugins into a staging directory, validate them, and report how they differ from the agents' current setup, without installing anything.
+5. `steward hook`, the logger, the guards and the session hint, tested against recorded hook payloads from each agent.
+6. Capabilities, ported from the first machine's scripts and runbooks.
+7. `steward review` and the pull-request flow.
+8. Install on a fresh machine and prove that `apply` and `doctor` pass from zero (D32).
+9. Move the first machine onto Steward (section 13).
 
 Each step ends in a state that can be checked, and each is reviewed before the next.
 
-## 12. Moving the first machine onto Steward
+## 13. Moving the first machine onto Steward
 
 Every step has a way back. Steps that change shared agent configuration or live services are done only when the operator asks for that step.
 
@@ -368,8 +414,8 @@ Every step has a way back. Steps that change shared agent configuration or live 
 | M5 | Set up the agents' own GitHub account and the protected rules repository (D33); turn on the guards, the `doctor` timer and the mistake loop | disable the timers and hooks |
 | M6 | Replace the full pstack install with the adapted parts (D27); reconcile its drift; the operator decides what happens to uncommitted changes left by other sessions | restore the pstack backup |
 
-## 13. Open design questions
+## 14. Open design questions
 
-1. **The Codex hook configuration format.** The event names are present in the installed Codex; the exact settings format is confirmed in build step 4.
+1. **Machine-level places for Codex and Cursor.** Where each can hold the enforcement layer so a user cannot switch it off, and the exact Codex hook format. Confirmed in build steps 4 and 5.
 2. **The license** for the public release (MIT or Apache-2.0), decided before publication.
 3. **GitHub plan.** Whether protecting a private rules repository needs a paid plan, checked before step M5 (D33).

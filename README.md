@@ -2,14 +2,14 @@
 
 Steward turns a Linux server into a machine that AI agents (Claude Code, Codex, Cursor) run on the operator's behalf. The operator gives instructions; the agents do the work inside an environment that enforces the rules, offers tested commands for repeatable work, and turns repeated mistakes into new rules.
 
-Status: build steps 1–2 of 8 done: the CLI skeleton (`help`, `new-command`, header validation), and the read-only `status` and `doctor` with six checks. See `docs/design.md`, section 11.
+Status: build steps 1–2 of 9 done: the CLI skeleton (`help`, `new-command`, header validation), and the read-only `status` and `doctor` with six checks. See `docs/design.md`, section 12.
 
 ## Documents
 
 | File | Contents |
 |---|---|
 | [docs/overview.md](docs/overview.md) | What Steward is, how it fits together, and its 14 governing principles. Approved. |
-| [docs/decisions.md](docs/decisions.md) | The approved decisions D1–D35. |
+| [docs/decisions.md](docs/decisions.md) | The approved decisions D1–D39. |
 | [docs/design.md](docs/design.md) | The detailed design: layout, CLI, capabilities, adapters, mistake loop, core policy, build order, migration. Approved. |
 | [docs/command-standard.md](docs/command-standard.md) | How to write a `steward` command or doctor check: header, rules, exit codes, check protocol. |
 

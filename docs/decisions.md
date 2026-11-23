@@ -1,6 +1,6 @@
 # Decisions
 
-The operator approved these decisions on 2026-11-23. D33–D35 settle the design's open questions and narrow D15 and D30. They are the basis for the design in `design.md`, which the operator approved on 2026-11-23. Change one only with the operator's approval, and record the change here.
+The operator approved these decisions on 2026-11-23. D33–D35 settle the design's open questions and narrow D15 and D30. D36–D39 add native agent plugins and to-dos. They are the basis for the design in `design.md`, which the operator approved on 2026-11-23. Change one only with the operator's approval, and record the change here.
 
 "Operator" is the person who gives the agents their instructions. "Machine" is a server that Steward runs on.
 
@@ -83,3 +83,12 @@ The operator approved these decisions on 2026-11-23. D33–D35 settle the design
 | D33 | Self-merge protection (D30) in two stages: a guard blocks agents from merging rule proposals during the build; before the mistake loop goes live, agents get their own GitHub account and rules sit in a protected repository that needs the operator's approval. Check whether a private protected repository needs a paid GitHub plan. |
 | D34 | The agent that runs the daily review is a setting in `agents.json`. The default is Claude Code. |
 | D35 | Settings files are JSON (narrows D15), chosen because it is strict: a malformed file fails instead of being half-read, which forces agents to write it correctly. Each file may carry a `"_note"` field for a human explanation, and `steward doctor` validates every file's shape. The same preference applies throughout Steward: reject what is malformed, require explicit values. |
+
+## J. Agent plugins and to-dos
+
+| # | Decision |
+|---|---|
+| D36 | Each agent gets Steward in two layers generated from one core. The enforcement layer (policy, guard hooks, mistake logger) is installed at the strongest machine-level place the agent offers, so disabling a plugin cannot turn it off. The experience layer (skills, slash commands, subagents, MCP) is a native plugin per agent, optimised for that agent's plugin system. The plugins are generated, never edited by hand. |
+| D37 | To-dos are stored as one JSON file per to-do, changed only through `steward todo`. A guard blocks direct edits and `doctor` validates every file. They replace the single backlog file. |
+| D38 | Machine-wide to-dos live in the machine repository; project to-dos live inside the project's own repository, in `.steward/todo/`. |
+| D39 | Reminders come as one line added at the start of every agent session, listing open and due to-dos. No reminder channel outside chat for now. A to-do stays context, not an instruction. |
