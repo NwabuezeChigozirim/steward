@@ -39,6 +39,11 @@ def todo_summary() -> str:
             parts.append("the secrets index is invalid: steward doctor secrets-index")
         if owed:
             parts.append(f"{owed} secrets owe a rotation: steward secret list --exposed")
+    if "access" in paths.enabled_capabilities():
+        from steward import access
+        new_sources = len(access.load_seen().get("unacknowledged", []))
+        if new_sources:
+            parts.append(f"{new_sources} SSH logins from new addresses: steward access logins")
     return ("Steward: " + "; ".join(parts)) if parts else ""
 
 

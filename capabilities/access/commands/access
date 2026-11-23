@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+# @command  access
+# @summary  Show who can log in, and watch for logins from new addresses
+# @writes   yes
+# @risk     low
+#
+# Usage: steward access inventory [--json]
+#        steward access logins [--scan] [--ack] [--json]
+#
+# inventory lists every account that can log in or use sudo, with each
+# authorized key's fingerprint and comment, and what differs from
+# config/access.json. logins --scan reads recent SSH logins from the journal and
+# records sources that are new and not in known_login_sources (a timer runs
+# it); the session line shows unacknowledged ones until --ack.
+import json
+import subprocess
+import sys
+import time
+
+from steward import EXIT_FAILED, EXIT_USAGE, access, events
+from steward.config import ConfigError
+
+
+def main(args: list[str]) -> int:
+    as_json = "--json" in args
+    words = [a for a in args if a != "--json"]
+    if not words or words[0] not in ("inventory", "logins"):
+        print("steward access: usage: steward access inventory | logins [--scan] [--ack]", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        config = access.settings()
+    except ConfigError as error:
+        print(f"steward access: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+    if words[0] == "inventory":
+        accounts = access.login_accounts()
+        problems = access.inventory_problems(accounts, config)
+        if as_json:
+            print(json.dumps({"accounts": accounts, "problems": [list(p) for p in problems]}, indent=2))
+            return 0
+        for account in accounts:
+            print(f"{account['name']:<12} uid {account['uid']:<6} sudo {'yes' if account['sudo'] else 'no ':<4} "
+                  f"shell {account['shell']}")
+            for fingerprint, comment in account["keys"]:
+                print(f"    key {fingerprint}  {comment}")
+        if problems:
+            print("\nNot in config/access.json:")
+            for subject, problem, _ in problems:
+                print(f"  ! {subject}: {problem}")
+        return 0
+
+    state = access.load_seen()
+    if "--scan" in words:
+        since = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(time.time() - 7 * 86400))
+        journal = subprocess.run(["journalctl", "-u", "ssh", "--since", since, "--no-pager", "-o", "cat"],
+                                 capture_output=True, text=True).stdout
+        for login in access.parse_logins(journal):
+            source = login["source"]
+            if source in state["seen"] or access.known_source(source, config["sources"]):
+                continue
+            state["seen"].append(source)
+            state["unacknowledged"].append({**login, "found": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+            events.record_anywhere("manual", "access", f"new SSH login source {source} ({login['user']}, "
+                                   f"{login['method']})")
+        access.save_seen(state)
+    if "--ack" in words:
+        state["unacknowledged"] = []
+        access.save_seen(state)
+    if as_json:
+        print(json.dumps(state["unacknowledged"], indent=2))
+    else:
+        for login in state["unacknowledged"]:
+            print(f"  new source {login['source']}: {login['user']} by {login['method']} (found {login['found']})")
+        print(f"{len(state['unacknowledged'])} unacknowledged new login sources; {len(state['seen'])} seen in total.")
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

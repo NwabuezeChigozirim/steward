@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+# @command  firewall
+# @summary  Change the firewall safely, or bring Docker's ports under the exposure rules
+# @writes   yes
+# @risk     critical
+#
+# Usage: steward firewall status
+#        steward firewall allow|deny|limit <port>/<tcp|udp> --reason "<why>" --operator-approved "<what they said>"
+#                         [--from <address or network>] [--revert-after SECONDS] [--dry-run]
+#        steward firewall docker-sync [--operator-approved "<...>"] [--dry-run]
+#        steward firewall docker-sync --boot      (re-applies at boot; used by its systemd unit)
+#
+# Every change arms an automatic revert, applies, then checks that SSH still
+# answers before cancelling the revert. docker-sync rebuilds the DOCKER-USER
+# chain so that Docker-published ports answer from outside only when they are
+# declared public in exposure.json (D54). Test docker-sync on a fresh machine
+# before using it on a live one (D32). Firewall changes are critical: run them
+# only when the operator asked.
+import argparse
+import re
+import shutil
+import socket
+import subprocess
+import sys
+
+from steward import EXIT_FAILED, EXIT_USAGE, access, events, safeapply, todos
+from steward.config import ConfigError
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward firewall: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def ssh_answers() -> list[str]:
+    try:
+        with socket.create_connection(("127.0.0.1", 22), timeout=5) as connection:
+            banner = connection.recv(64)
+    except OSError as error:
+        return [f"SSH did not answer on port 22: {error}"]
+    return [] if banner.startswith(b"SSH-") else ["port 22 answered without an SSH banner"]
+
+
+def chain_commands(tool: str, rules: list[list[str]]) -> list[list[str]]:
+    return [[tool, "-F", "DOCKER-USER"]] + [[tool, *rule] for rule in rules]
+
+
+def ensure_chains(tools: list[str]) -> None:
+    for tool in tools:
+        subprocess.run([tool, "-N", "DOCKER-USER"], capture_output=True)
+
+
+def main(args: list[str]) -> int:
+    parser = Parser(prog="steward firewall", add_help=False)
+    actions = parser.add_subparsers(dest="action", required=True, parser_class=Parser)
+    actions.add_parser("status", add_help=False)
+    for name in ("allow", "deny", "limit"):
+        change = actions.add_parser(name, add_help=False)
+        change.add_argument("port")
+        change.add_argument("--reason", required=True)
+        change.add_argument("--operator-approved", required=True)
+        change.add_argument("--from", dest="source")
+        change.add_argument("--revert-after", type=int, default=300)
+        change.add_argument("--dry-run", action="store_true")
+    sync = actions.add_parser("docker-sync", add_help=False)
+    sync.add_argument("--operator-approved")
+    sync.add_argument("--dry-run", action="store_true")
+    sync.add_argument("--boot", action="store_true")
+    opts = parser.parse_args(args)
+
+    if opts.action == "status":
+        print(subprocess.run(["ufw", "status", "verbose"], capture_output=True, text=True).stdout)
+        print(subprocess.run(["iptables", "-S", "DOCKER-USER"], capture_output=True, text=True).stdout)
+        return 0
+
+    if opts.action == "docker-sync":
+        try:
+            config = access.settings()
+            interface = access.external_interface(config)
+            public = access.declared_public()
+        except ConfigError as error:
+            print(f"steward firewall: {error}", file=sys.stderr)
+            return EXIT_FAILED
+        if not public:
+            print("steward firewall: exposure.json declares no public ports, so docker-sync would block every "
+                  "Docker-published port, including the web entry point. Declare the public ports first.",
+                  file=sys.stderr)
+            return 3
+        rules = access.docker_user_rules(interface, public)
+        tools = ["iptables"] + (["ip6tables"] if shutil.which("ip6tables") else [])
+        apply = [c for tool in tools for c in chain_commands(tool, rules)]
+        restore = [c for tool in tools for c in ([tool, "-F", "DOCKER-USER"], [tool, "-A", "DOCKER-USER", "-j", "RETURN"])]
+        plan = safeapply.Plan(name="docker-firewall", files={}, apply=apply, restore_commands=restore,
+                              verify=ssh_answers, revert_after=300)
+        if opts.dry_run:
+            print("\n".join(safeapply.describe(plan)))
+            return 0
+        ensure_chains(tools)
+        if opts.boot:
+            for command in apply:
+                subprocess.run(command, check=True)
+            return 0
+        if not opts.operator_approved:
+            print("steward firewall: docker-sync changes live traffic; give --operator-approved", file=sys.stderr)
+            return EXIT_USAGE
+        outcome = safeapply.run(plan)
+        if outcome.ok:
+            subprocess.run(["systemctl", "enable", "--now", "steward-docker-firewall.service"], capture_output=True)
+    else:
+        match = re.fullmatch(r"(\d{1,5})/(tcp|udp)", opts.port)
+        if not match or not 1 <= int(match.group(1)) <= 65535:
+            print("steward firewall: give the port as <number>/tcp or <number>/udp", file=sys.stderr)
+            return EXIT_USAGE
+        if not 60 <= opts.revert_after <= 1800:
+            print("steward firewall: --revert-after must be between 60 and 1800 seconds", file=sys.stderr)
+            return EXIT_USAGE
+        rule = [opts.action] + (["from", opts.source, "to", "any", "port", match.group(1), "proto", match.group(2)]
+                                if opts.source else [opts.port])
+        comment = ["comment", f"steward: {opts.reason}"[:60]]
+        plan = safeapply.Plan(name="firewall", files={}, apply=[["ufw", *rule, *comment]],
+                              restore_commands=[["ufw", "--force", "delete", *rule]], verify=ssh_answers,
+                              revert_after=opts.revert_after)
+        if opts.dry_run:
+            print("\n".join(safeapply.describe(plan)))
+            return 0
+        outcome = safeapply.run(plan)
+    print("\n".join(f"  {step}" for step in outcome.steps))
+    events.record_anywhere("manual" if outcome.ok else "tool-failed", todos.current_agent(),
+                           f"firewall {opts.action} ({'ok' if outcome.ok else 'reverted'}); operator approval: "
+                           f"{opts.operator_approved}")
+    return 0 if outcome.ok else EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

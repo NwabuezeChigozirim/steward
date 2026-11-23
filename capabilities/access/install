@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Install the access capability: the login-source watcher, fail2ban when enabled, and the boot unit for the
+Docker-aware firewall (left off until docker-sync is first applied). Does not change SSH or firewall rules:
+those need the operator's approval through steward ssh apply and steward firewall. Usage: install [--dry-run]"""
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import access, paths  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
+JAILS = Path(os.environ.get("STEWARD_FAIL2BAN_DIR", "/etc/fail2ban/jail.d"))
+STEWARD = paths.framework_root() / "bin" / "steward"
+
+
+def files(config: dict) -> dict[Path, str]:
+    result = {
+        UNITS / "steward-login-watch.service": (
+            "[Unit]\nDescription=Steward: record SSH logins from new addresses\n\n[Service]\nType=oneshot\n"
+            f"ExecStart={STEWARD} access logins --scan\nCPUQuota=25%\nMemoryMax=128M\n"),
+        UNITS / "steward-login-watch.timer": (
+            "[Unit]\nDescription=Steward: watch SSH login sources every 5 minutes\n\n[Timer]\nOnBootSec=2min\n"
+            "OnUnitActiveSec=5min\n\n[Install]\nWantedBy=timers.target\n"),
+        UNITS / "steward-docker-firewall.service": (
+            "[Unit]\nDescription=Steward: Docker-aware firewall rules from exposure.json\nAfter=docker.service\n"
+            "Requires=docker.service\n\n[Service]\nType=oneshot\nRemainAfterExit=yes\n"
+            f"ExecStart={STEWARD} firewall docker-sync --boot\nCPUQuota=25%\nMemoryMax=128M\n\n"
+            "[Install]\nWantedBy=multi-user.target\n"),
+    }
+    if config["fail2ban"]:
+        ignore = " ".join(["127.0.0.1/8", "::1", *[str(n) for n in config["sources"]]])
+        result[JAILS / "steward-sshd.local"] = (
+            "# Steward (D55). Generated; do not edit.\n[sshd]\nenabled = true\nbackend = systemd\nmaxretry = 5\n"
+            f"findtime = 10m\nbantime = 1h\nignoreip = {ignore}\n")
+    return result
+
+
+def main(args: list[str]) -> int:
+    try:
+        config = access.settings()
+    except ConfigError as error:
+        print(f"access: {error}", file=sys.stderr)
+        return 3
+    wanted = files(config)
+    install_fail2ban = config["fail2ban"] and not shutil.which("fail2ban-client")
+    if "--dry-run" in args:
+        for path, content in wanted.items():
+            print(f"Would write {path}" + (" (unchanged)" if path.is_file() and path.read_text() == content else ""))
+        if install_fail2ban:
+            print("Would install the fail2ban package from the system's signed apt repository")
+        print("Would enable steward-login-watch.timer; steward-docker-firewall.service stays off until docker-sync")
+        print("Would not change SSH or firewall rules (steward ssh apply, steward firewall need the operator)")
+        return 0
+    if install_fail2ban:
+        subprocess.run(["apt-get", "install", "-y", "fail2ban"], check=True,
+                       env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
+    for path, content in wanted.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    subprocess.run(["systemctl", "daemon-reload"], check=True)
+    subprocess.run(["systemctl", "enable", "--now", "steward-login-watch.timer"], check=True)
+    if config["fail2ban"]:
+        subprocess.run(["systemctl", "enable", "--now", "fail2ban"], check=True)
+        subprocess.run(["systemctl", "restart", "fail2ban"], check=True)
+    print("Installed access: login watcher on" + (", fail2ban sshd jail on" if config["fail2ban"] else "") +
+          ". Next, with the operator's approval: steward ssh apply, steward firewall limit 22/tcp, "
+          "and (after a fresh-machine test) steward firewall docker-sync.")
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+# @check    access-inventory
+# @summary  Every account that can log in and every authorized key is in the inventory
+#
+# Lists accounts with a login shell and keys, sudo rights, or uid 0, and every
+# key in their authorized_keys, and compares them with config/access.json.
+# Unknown keys and unexpected privileged accounts are reported. Needs root to
+# read every account's keys.
+import os
+import sys
+
+from steward import access
+from steward.checks import finding, skip
+from steward.config import ConfigError
+
+if os.geteuid() != 0:
+    skip("reading every account's authorized_keys needs root")
+try:
+    config = access.settings()
+except ConfigError as error:
+    finding("config/access.json", str(error), "Fix the file")
+    sys.exit(1)
+problems = access.inventory_problems(access.login_accounts(), config)
+for subject, problem, fix in problems:
+    finding(subject, problem, fix)
+sys.exit(1 if problems else 0)

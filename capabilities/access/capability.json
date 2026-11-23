@@ -1,0 +1,7 @@
+{
+  "_note": "SSH hardening, key and account inventory, firewall with automatic rollback, fail2ban, login watching (D53-D55).",
+  "name": "access",
+  "summary": "SSH profile, key and account inventory, safe firewall changes, login watching",
+  "requires": [],
+  "settings": ["access", "exposure"]
+}

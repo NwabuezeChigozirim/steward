@@ -8,6 +8,7 @@ from pathlib import Path
 from helpers import ROOT, Machine
 
 ALLOWED_ADDRESSES = ("127.", "0.0.0.0", "192.0.2.", "198.51.100.", "203.0.113.")
+ALLOWED_EXACT = {"100.64.0.0"}  # the Tailscale address range itself; real tailnet addresses stay flagged
 ALLOWED_EMAIL_DOMAINS = ("example.com", "example.org", "example.net")
 PRIVATE_WORDS_FILE = Path(os.environ.get("STEWARD_PRIVATE_WORDS", "/etc/steward/private-words"))
 
@@ -45,9 +46,9 @@ class RepositoryTest(unittest.TestCase):
                     ipaddress.ip_address(match.group())
                 except ValueError:
                     continue
-                if not match.group().startswith(ALLOWED_ADDRESSES):
+                if not match.group().startswith(ALLOWED_ADDRESSES) and match.group() not in ALLOWED_EXACT:
                     found.append(f"{path}: address {match.group()}")
-            for match in re.finditer(r"[\w.+-]+@([\w-]+\.[\w.-]+)", text):
+            for match in re.finditer(r"[\w.+-]+@((?:[\w-]+\.)+[A-Za-z]{2,})\b", text):
                 if match.group(1).lower() not in ALLOWED_EMAIL_DOMAINS:
                     found.append(f"{path}: email address {match.group()}")
             lowered = text.lower()
