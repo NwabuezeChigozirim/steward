@@ -39,10 +39,8 @@ class Guard:
 
 def guard_roots() -> list[tuple[str, Path]]:
     roots = [("machine", paths.machine_root() / "rules" / "guards")]
-    capabilities = paths.framework_root() / "capabilities"
-    if capabilities.is_dir():
-        for capability in sorted(p for p in capabilities.iterdir() if p.is_dir()):
-            roots.append((f"capability:{capability.name}", capability / "guards"))
+    for name in sorted(paths.enabled_capabilities()):
+        roots.append((f"capability:{name}", paths.framework_root() / "capabilities" / name / "guards"))
     roots.append(("core", paths.framework_root() / "core" / "guards"))
     return roots
 

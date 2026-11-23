@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 
@@ -37,12 +38,21 @@ def config_file(name: str) -> Path:
     return machine_root() / "config" / f"{name}.json"
 
 
+def enabled_capabilities() -> list[str]:
+    """Capabilities listed in machine.json. Empty when the machine repository is not set up or the file is
+    unreadable; `steward capability list` and the machine-repository check report such problems."""
+    try:
+        data = json.loads((machine_root() / "machine.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    names = data.get("capabilities") if isinstance(data, dict) else None
+    return [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
+
+
 def _roots(subdirectory: str, machine_directory: Path) -> list[tuple[str, Path]]:
     roots = [("machine", machine_directory)]
-    capabilities = framework_root() / "capabilities"
-    if capabilities.is_dir():
-        for capability in sorted(p for p in capabilities.iterdir() if p.is_dir()):
-            roots.append((f"capability:{capability.name}", capability / subdirectory))
+    for name in sorted(enabled_capabilities()):
+        roots.append((f"capability:{name}", framework_root() / "capabilities" / name / subdirectory))
     roots.append(("core", framework_root() / "core" / subdirectory))
     return roots
 

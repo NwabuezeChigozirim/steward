@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Uninstall commit authorship: stop using the hooks and the allowed-email list. Usage: uninstall [--dry-run]
+
+The operator's user.name and user.email stay in the system configuration; the hook files stay on disk."""
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import gitpolicy  # noqa: E402
+
+
+def main(args: list[str]) -> int:
+    keys = ["core.hooksPath", "user.useConfigOnly", "steward.allowedEmail"]
+    if gitpolicy.system_get("core.hooksPath") not in ([], [str(gitpolicy.hooks_dir())]):
+        print("commit-authorship: core.hooksPath points somewhere else; leaving it alone", file=sys.stderr)
+        keys.remove("core.hooksPath")
+    if "--dry-run" in args:
+        for key in keys:
+            print(f"Would unset system git config {key}")
+        return 0
+    for key in keys:
+        subprocess.run(["git", "config", "--system", "--unset-all", key], capture_output=True)
+    left = [k for k in keys if gitpolicy.system_get(k, all_values=True)]
+    if left:
+        print(f"commit-authorship: could not unset {', '.join(left)}", file=sys.stderr)
+        return 1
+    print("Uninstalled commit authorship. The operator's name and email remain in the system Git configuration.")
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

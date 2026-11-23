@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Steward Git hook dispatcher, installed system-wide through core.hooksPath (D45-D47).
+
+Every hook name is a link to this file. It runs Steward's check for that hook, then hands over to the
+repository's own .git/hooks/<name> so tools such as git-lfs keep working.
+
+  prepare-commit-msg  removes agent attribution lines and logs each removal
+  commit-msg          rejects attribution that is left, and author or committer identities not the operator's
+  pre-push            checks every outgoing commit and annotated tag the same way
+"""
+import os
+import subprocess
+import sys
+
+sys.path.insert(0, "@STEWARD_LIB@")
+from steward import events, gitpolicy  # noqa: E402
+
+HOOK = os.path.basename(sys.argv[0])
+ZERO = "0" * 40
+
+
+def block(message: str) -> None:
+    sys.stderr.write(f"\n  BLOCKED by Steward (commit authorship): {message}\n\n")
+    sys.exit(1)
+
+
+def git(*args: str) -> str:
+    return subprocess.run(["git", *args], capture_output=True, text=True).stdout
+
+
+def check_identities(allowed: list[str]) -> None:
+    for kind in ("AUTHOR", "COMMITTER"):
+        ident = git("var", f"GIT_{kind}_IDENT").strip()
+        if not ident:
+            continue
+        name, email = gitpolicy.split_ident(ident)
+        problem = gitpolicy.identity_problem(name, email, allowed)
+        if problem:
+            block(f"the {kind.lower()} {problem}.\n  Commits on this machine are the operator's. Check: git config user.name; "
+                  "git config user.email (a repository-local setting or a GIT_AUTHOR_/GIT_COMMITTER_ variable may override it).")
+
+
+def prepare_commit_msg(message_file: str) -> None:
+    with open(message_file, encoding="utf-8", errors="replace") as handle:
+        message = handle.read()
+    cleaned, removed = gitpolicy.strip_attribution(message)
+    if removed:
+        with open(message_file, "w", encoding="utf-8") as handle:
+            handle.write(cleaned)
+        events.record_anywhere("manual", "git-hook", "removed commit attribution: " + " | ".join(removed),
+                               cwd=os.getcwd())
+
+
+def commit_msg(message_file: str) -> None:
+    with open(message_file, encoding="utf-8", errors="replace") as handle:
+        message = handle.read()
+    if gitpolicy.has_attribution(message):
+        block("this commit message still carries agent or tool attribution. Remove the line and commit again.")
+    check_identities(gitpolicy.allowed_emails())
+
+
+def pre_push(stdin_text: str) -> None:
+    allowed = gitpolicy.allowed_emails()
+    problems = []
+    for line in stdin_text.splitlines():
+        parts = line.split()
+        if len(parts) != 4 or parts[1] == ZERO:
+            continue
+        local_sha = parts[1]
+        if git("cat-file", "-t", local_sha).strip() == "tag":
+            tag = git("cat-file", "-p", local_sha)
+            tagger = next((l[7:] for l in tag.splitlines() if l.startswith("tagger ")), "")
+            if tagger:
+                name, email = gitpolicy.split_ident(tagger)
+                problem = gitpolicy.identity_problem(name, email, allowed)
+                if problem:
+                    problems.append(f"tag {parts[0]}: tagger {problem}")
+            if gitpolicy.has_attribution(tag):
+                problems.append(f"tag {parts[0]}: message carries agent attribution")
+            continue
+        for commit in git("rev-list", local_sha, "--not", "--remotes").split():
+            fields = git("show", "-s", "--format=%an%x00%ae%x00%cn%x00%ce%x00%B", commit).split("\x00", 4)
+            if len(fields) < 5:
+                continue
+            for label, name, email in (("author", fields[0], fields[1]), ("committer", fields[2], fields[3])):
+                problem = gitpolicy.identity_problem(name, email, allowed)
+                if problem:
+                    problems.append(f"{commit[:10]}: {label} {problem}")
+            if gitpolicy.has_attribution(fields[4]):
+                problems.append(f"{commit[:10]}: message carries agent attribution")
+    if problems:
+        block("outgoing commits or tags break the authorship rule:\n    " + "\n    ".join(problems[:20]) +
+              "\n  Fix them before pushing (git commit --amend --reset-author for the last commit; ask the operator "
+              "before rewriting more history).")
+
+
+def delegate(stdin_text: str | None) -> None:
+    git_dir = git("rev-parse", "--absolute-git-dir").strip()
+    local = os.path.join(git_dir, "hooks", HOOK) if git_dir else ""
+    if local and os.access(local, os.X_OK):
+        result = subprocess.run([local, *sys.argv[1:]], input=stdin_text, text=True)
+        sys.exit(result.returncode)
+
+
+def main() -> None:
+    stdin_text = sys.stdin.read() if HOOK in ("pre-push", "pre-receive", "post-receive", "post-rewrite",
+                                              "reference-transaction", "proc-receive") else None
+    try:
+        if HOOK == "prepare-commit-msg" and len(sys.argv) > 1:
+            prepare_commit_msg(sys.argv[1])
+        elif HOOK == "commit-msg" and len(sys.argv) > 1:
+            commit_msg(sys.argv[1])
+        elif HOOK == "pre-push":
+            pre_push(stdin_text or "")
+    except SystemExit:
+        raise
+    except Exception as error:  # a broken check must not lose a commit; the doctor check reports health
+        sys.stderr.write(f"steward git hook: internal error in {HOOK} check, skipped: {type(error).__name__}\n")
+    delegate(stdin_text)
+
+
+main()

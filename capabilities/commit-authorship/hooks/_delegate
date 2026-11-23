@@ -1,0 +1,8 @@
+#!/bin/sh
+# Steward Git hook for hook names Steward does not check: hand over to the repository's own hook, so
+# tools such as git-lfs keep working under the system-wide core.hooksPath. Kept in sh because Git runs
+# some of these hooks (reference-transaction, post-checkout) very often.
+git_dir=$(git rev-parse --absolute-git-dir 2>/dev/null) || exit 0
+hook="$git_dir/hooks/$(basename "$0")"
+[ -x "$hook" ] && exec "$hook" "$@"
+exit 0

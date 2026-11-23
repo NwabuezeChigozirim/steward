@@ -40,3 +40,17 @@ def read_all() -> list[dict]:
                 if line.strip():
                     entries.append(json.loads(line))
     return entries
+
+
+def record_anywhere(kind: str, agent: str, summary: str, **fields) -> None:
+    """Record an event; when the event log is not writable (a hook run by an unprivileged account),
+    send it to the system journal with the tag steward-event instead. Never raises."""
+    import subprocess
+    try:
+        record(kind, agent, summary, **fields)
+    except OSError:
+        entry = json.dumps({"kind": kind, "agent": agent, "summary": redact(summary), **fields})
+        try:
+            subprocess.run(["logger", "-t", "steward-event", entry], timeout=5, check=False)
+        except (OSError, subprocess.SubprocessError):
+            pass

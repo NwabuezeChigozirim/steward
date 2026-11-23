@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+# @check    commit-authorship
+# @summary  The authorship hooks and the operator's Git identity are in place everywhere
+#
+# The system Git configuration points core.hooksPath at Steward's hooks, sets
+# the operator's name and email with user.useConfigOnly, and lists allowed
+# emails; the installed hooks match the framework; no workspace repository
+# redirects the hooks or commits as another identity.
+import subprocess
+import sys
+
+from steward import gitpolicy, paths
+from steward.checks import finding
+
+failed = False
+target = gitpolicy.hooks_dir()
+fix_install = "Run the commit-authorship installer: steward capability enable commit-authorship"
+
+if gitpolicy.system_get("core.hooksPath") != [str(target)]:
+    failed = True
+    finding("system git config core.hooksPath", f"is {gitpolicy.system_get('core.hooksPath') or 'unset'}, "
+            f"not {target}", fix_install)
+dispatch, delegate = target / "_dispatch", target / "_delegate"
+if not dispatch.is_file() or dispatch.read_text() != gitpolicy.rendered_dispatch() \
+        or not delegate.is_file() or delegate.read_text() != gitpolicy.delegate_script():
+    failed = True
+    finding(str(target), "hook scripts are missing or differ from the framework's", fix_install)
+else:
+    for name in gitpolicy.HOOK_NAMES:
+        link = target / name
+        if not link.is_symlink() or link.resolve() != (target / gitpolicy.hook_target(name)).resolve():
+            failed = True
+            finding(str(link), f"does not link to {gitpolicy.hook_target(name)}", fix_install)
+            break
+for key in ("user.name", "user.email"):
+    if not gitpolicy.system_get(key):
+        failed = True
+        finding(f"system git config {key}", "is not set", fix_install)
+if gitpolicy.system_get("user.useConfigOnly") != ["true"]:
+    failed = True
+    finding("system git config user.useConfigOnly", "is not true, so Git may guess an identity", fix_install)
+allowed = gitpolicy.allowed_emails()
+if not allowed:
+    failed = True
+    finding("system git config steward.allowedEmail", "lists no operator emails", fix_install)
+
+workspaces = paths.workspaces_root()
+if workspaces.is_dir():
+    for repo in sorted(p for p in workspaces.iterdir() if (p / ".git").exists()):
+        def local(key):
+            return subprocess.run(["git", "-c", "safe.directory=*", "-C", str(repo), "config", "--local", "--get", key], capture_output=True,
+                                  text=True).stdout.strip()
+        if local("core.hooksPath"):
+            failed = True
+            finding(str(repo), f"sets its own core.hooksPath ({local('core.hooksPath')}), so the authorship hooks "
+                    "do not run there", "Remove it (git config --local --unset core.hooksPath) or chain Steward's hooks")
+        email = local("user.email")
+        if email and allowed and email.lower() not in allowed:
+            failed = True
+            finding(str(repo), f"commits as {email}, which is not one of the operator's emails",
+                    "Remove the repository-local user.email, or add the email to identity.json if it is the operator's")
+sys.exit(1 if failed else 0)

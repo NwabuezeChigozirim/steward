@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Install commit authorship: the hooks and the system Git settings. Idempotent. Usage: install [--dry-run]"""
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import gitpolicy, paths  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+
+def main(args: list[str]) -> int:
+    dry_run = "--dry-run" in args
+    try:
+        identity = gitpolicy.load_identity()
+    except ConfigError as error:
+        print(f"commit-authorship: {error}", file=sys.stderr)
+        return 3
+    target = gitpolicy.hooks_dir()
+    emails = [identity["email"], *identity["other_emails"]]
+    settings = [("core.hooksPath", str(target)), ("user.name", identity["name"]), ("user.email", identity["email"]),
+                ("user.useConfigOnly", "true")]
+    dispatch = gitpolicy.rendered_dispatch()
+    if dry_run:
+        print(f"Would install hooks into {target}: {', '.join(gitpolicy.CHECKED_HOOKS)} checked by _dispatch, "
+              f"{len(gitpolicy.HOOK_NAMES) - len(gitpolicy.CHECKED_HOOKS)} others handed to the repository by _delegate")
+        for key, value in settings:
+            print(f"Would set system git config {key} = {value}")
+        print(f"Would set system git config steward.allowedEmail = {', '.join(emails)}")
+        return 0
+
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    backups = paths.backups_root() / "config" / f"commit-authorship-{stamp}"
+    system_config = Path(os.environ.get("GIT_CONFIG_SYSTEM", "/etc/gitconfig"))
+    if system_config.exists() or target.exists():
+        backups.mkdir(parents=True, exist_ok=True)
+        os.chmod(backups, 0o700)
+        if system_config.exists():
+            shutil.copy2(system_config, backups / "gitconfig")
+        if target.exists():
+            shutil.copytree(target, backups / "hooks", symlinks=True)
+
+    staging = target.with_name(target.name + ".new")
+    if staging.exists():
+        shutil.rmtree(staging)
+    staging.mkdir(parents=True)
+    (staging / "_dispatch").write_text(dispatch, encoding="utf-8")
+    (staging / "_delegate").write_text(gitpolicy.delegate_script(), encoding="utf-8")
+    for script in ("_dispatch", "_delegate"):
+        os.chmod(staging / script, 0o755)
+    for name in gitpolicy.HOOK_NAMES:
+        os.symlink(gitpolicy.hook_target(name), staging / name)
+    if target.exists():
+        shutil.rmtree(target)
+    os.replace(staging, target)
+
+    for key, value in settings:
+        subprocess.run(["git", "config", "--system", key, value], check=True)
+    subprocess.run(["git", "config", "--system", "--unset-all", "steward.allowedEmail"], capture_output=True)
+    for email in emails:
+        subprocess.run(["git", "config", "--system", "--add", "steward.allowedEmail", email.lower()], check=True)
+
+    problems = []
+    if (target / "_dispatch").read_text() != dispatch or (target / "_delegate").read_text() != gitpolicy.delegate_script():
+        problems.append("installed hook scripts differ from the framework")
+    for key, value in settings:
+        if gitpolicy.system_get(key) != [value]:
+            problems.append(f"system git config {key} is not {value}")
+    if sorted(gitpolicy.allowed_emails()) != sorted(e.lower() for e in emails):
+        problems.append("steward.allowedEmail does not match identity.json")
+    if problems:
+        print("commit-authorship: installed, but verification failed:\n  " + "\n  ".join(problems), file=sys.stderr)
+        return 1
+    print(f"Installed commit authorship: hooks in {target}, identity {identity['name']} <{identity['email']}>, "
+          f"{len(emails)} allowed emails." + (f" Backup: {backups}" if backups.exists() else ""))
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))
