@@ -29,6 +29,10 @@ def admin_home() -> Path:
     return Path(os.environ.get("STEWARD_ADMIN_HOME", "/root"))
 
 
+def workspaces_root() -> Path:
+    return Path(os.environ.get("STEWARD_WORKSPACES", "/home/projects"))
+
+
 def config_file(name: str) -> Path:
     return machine_root() / "config" / f"{name}.json"
 

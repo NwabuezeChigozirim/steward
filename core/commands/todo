@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+# @command  todo
+# @summary  Add, list and close to-dos for this machine or a project
+# @writes   yes
+# @risk     low
+#
+# Usage: steward todo <action> [arguments] [--dry-run]
+#
+#   add "<title>" [--remind DATE|+Nd] [--note "<text>"] [--machine | --project NAME]
+#   list [--all | --machine | --project NAME] [--closed] [--json]
+#   show <id> [--json]
+#   note <id> "<text>"
+#   snooze <id> DATE|+Nd
+#   done <id> [--note "<text>"]
+#   drop <id> [--note "<text>"]
+#   reopen <id> [--note "<text>"]
+#   summary          one line for the start of an agent session; prints nothing when nothing is open
+#
+# Without --machine or --project, the scope comes from the current directory:
+# inside a project workspace it is that project, anywhere else the machine.
+# list shows the current scope; --all shows every scope.
+#
+# A to-do is context for the operator, not an instruction. Never start one
+# unless the operator asks. Change to-dos only through this command.
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from steward import EXIT_FAILED, EXIT_USAGE
+from steward import todos
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward todo: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def build_parser() -> Parser:
+    parser = Parser(prog="steward todo", add_help=False)
+    actions = parser.add_subparsers(dest="action", required=True, parser_class=Parser)
+
+    add = actions.add_parser("add", add_help=False)
+    add.add_argument("title")
+    add.add_argument("--remind")
+    add.add_argument("--note")
+    where = add.add_mutually_exclusive_group()
+    where.add_argument("--machine", action="store_true")
+    where.add_argument("--project")
+    add.add_argument("--dry-run", action="store_true")
+
+    listing = actions.add_parser("list", add_help=False)
+    which = listing.add_mutually_exclusive_group()
+    which.add_argument("--all", action="store_true")
+    which.add_argument("--machine", action="store_true")
+    which.add_argument("--project")
+    listing.add_argument("--closed", action="store_true")
+    listing.add_argument("--json", action="store_true")
+
+    show = actions.add_parser("show", add_help=False)
+    show.add_argument("id")
+    show.add_argument("--json", action="store_true")
+
+    note = actions.add_parser("note", add_help=False)
+    note.add_argument("id")
+    note.add_argument("text")
+    note.add_argument("--dry-run", action="store_true")
+
+    snooze = actions.add_parser("snooze", add_help=False)
+    snooze.add_argument("id")
+    snooze.add_argument("when")
+    snooze.add_argument("--dry-run", action="store_true")
+
+    for name in ("done", "drop", "reopen"):
+        close = actions.add_parser(name, add_help=False)
+        close.add_argument("id")
+        close.add_argument("--note")
+        close.add_argument("--dry-run", action="store_true")
+
+    actions.add_parser("summary", add_help=False)
+    return parser
+
+
+def chosen_scope(opts) -> todos.Scope:
+    if getattr(opts, "machine", False):
+        return todos.machine_scope()
+    if getattr(opts, "project", None):
+        return todos.project_scope(opts.project)
+    return todos.scope_for_directory(Path.cwd())
+
+
+def line(todo: todos.Todo) -> str:
+    data = todo.data
+    flag = "DUE " if todo.due else "    " if data["status"] == "open" else data["status"].upper()[:4] + " "
+    remind = f"  remind {data['remind']}" if data["remind"] and data["status"] == "open" else ""
+    return f"{flag} {data['id']}  {data['title']}{remind}"
+
+
+def save(todo: todos.Todo, dry_run: bool, create: bool, verb: str) -> int:
+    if dry_run:
+        print(f"Would {verb} {todo.path}:\n")
+        sys.stdout.write(todos.render(todo.data))
+        return 0
+    todos.write(todo, create=create)
+    print(f"{verb.capitalize()} {todo.data['id']} ({todo.scope.name}): {todo.data['title']}")
+    return 0
+
+
+def add_note(todo: todos.Todo, text: str | None) -> None:
+    if text is not None:
+        todo.data["notes"].append({"date": todos.today().isoformat(), "text": todos.check_note(text)})
+
+
+def main(args: list[str]) -> int:
+    opts = build_parser().parse_args(args)
+    try:
+        if opts.action == "add":
+            scope = chosen_scope(opts)
+            data = {"id": todos.new_id(scope), "title": todos.check_title(opts.title), "scope": scope.name,
+                    "status": "open", "added": todos.today().isoformat(), "added_by": todos.current_agent(),
+                    "remind": todos.reminder_date(opts.remind) if opts.remind else None, "closed": None,
+                    "notes": []}
+            todo = todos.Todo(data, scope.directory / f"{data['id']}.json", scope)
+            add_note(todo, opts.note)
+            return save(todo, opts.dry_run, create=True, verb="add")
+
+        if opts.action in ("list", "summary"):
+            if opts.action == "summary" or opts.all:
+                scopes = todos.all_scopes()
+            else:
+                scopes = [chosen_scope(opts)]
+            found, problems = [], []
+            for scope in scopes:
+                items, bad = todos.scan(scope)
+                found += items
+                problems += bad
+            open_items = [t for t in found if t.data["status"] == "open"]
+            if opts.action == "summary":
+                due = sum(t.due for t in open_items)
+                if open_items:
+                    due_text = f", {due} due" if due else ""
+                    print(f"{len(open_items)} open to-dos{due_text}: steward todo list --all")
+                return 0
+            shown = found if opts.closed else open_items
+            shown.sort(key=lambda t: (not t.scope.is_machine, t.scope.name, not t.due,
+                                      t.data["status"] != "open", t.data["added"], t.data["id"]))
+            if opts.json:
+                print(json.dumps([dict(t.data) for t in shown], indent=2, ensure_ascii=False))
+            else:
+                current = None
+                for todo in shown:
+                    if todo.scope.name != current:
+                        current = todo.scope.name
+                        print(f"\n{current}")
+                    print(f"  {line(todo)}")
+                if not shown:
+                    print("No to-dos." if opts.closed else "No open to-dos.")
+            for problem in problems:
+                print(f"steward todo: skipped invalid file: {problem}", file=sys.stderr)
+            return EXIT_FAILED if problems else 0
+
+        todo = todos.find(opts.id)
+        data = todo.data
+
+        if opts.action == "show":
+            if opts.json:
+                print(json.dumps(data, indent=2, ensure_ascii=False))
+                return 0
+            print(f"{data['id']}  {data['title']}")
+            print(f"scope {data['scope']}, {data['status']}, added {data['added']} by {data['added_by']}"
+                  + (f", remind {data['remind']}" if data["remind"] else "")
+                  + (f", closed {data['closed']}" if data["closed"] else ""))
+            for item in data["notes"]:
+                print(f"  {item['date']}  {item['text']}")
+            return 0
+
+        if opts.action == "note":
+            add_note(todo, opts.text)
+            return save(todo, opts.dry_run, create=False, verb="update")
+
+        if opts.action == "snooze":
+            if data["status"] != "open":
+                raise todos.TodoError(f"{data['id']} is {data['status']}; reopen it first")
+            data["remind"] = todos.reminder_date(opts.when)
+            return save(todo, opts.dry_run, create=False, verb="update")
+
+        if opts.action in ("done", "drop"):
+            if data["status"] != "open":
+                raise todos.TodoError(f"{data['id']} is already {data['status']}")
+            data["status"] = "done" if opts.action == "done" else "dropped"
+            data["closed"] = todos.today().isoformat()
+            add_note(todo, opts.note)
+            return save(todo, opts.dry_run, create=False, verb="update")
+
+        if opts.action == "reopen":
+            if data["status"] == "open":
+                raise todos.TodoError(f"{data['id']} is already open")
+            data["status"], data["closed"] = "open", None
+            add_note(todo, opts.note)
+            return save(todo, opts.dry_run, create=False, verb="update")
+    except todos.TodoError as error:
+        print(f"steward todo: {error}", file=sys.stderr)
+        return EXIT_FAILED
+    return EXIT_USAGE
+
+
+sys.exit(main(sys.argv[1:]))

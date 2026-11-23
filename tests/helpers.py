@@ -40,6 +40,8 @@ class Machine:
         self.home.mkdir()
         self.state = Path(self._dir.name) / "state"
         self.backups = Path(self._dir.name) / "backups"
+        self.workspaces = Path(self._dir.name) / "workspaces"
+        self.workspaces.mkdir()
 
     def add_check(self, name: str, body: str) -> Path:
         self.checks.mkdir(parents=True, exist_ok=True)
@@ -60,11 +62,14 @@ class Machine:
         path.chmod(0o755 if executable else 0o644)
         return path
 
-    def run(self, *args: str) -> subprocess.CompletedProcess:
+    def run(self, *args: str, cwd: Path | None = None, extra_env: dict | None = None) -> subprocess.CompletedProcess:
         env = dict(os.environ, STEWARD_ETC=str(self.etc), STEWARD_ADMIN_HOME=str(self.home),
-                   STEWARD_STATE=str(self.state), STEWARD_BACKUPS=str(self.backups))
+                   STEWARD_STATE=str(self.state), STEWARD_BACKUPS=str(self.backups),
+                   STEWARD_WORKSPACES=str(self.workspaces))
         env.pop("STEWARD_HOME", None)
-        return subprocess.run([str(STEWARD), *args], capture_output=True, text=True, env=env, timeout=30)
+        env.update(extra_env or {})
+        return subprocess.run([str(STEWARD), *args], capture_output=True, text=True, env=env, timeout=30,
+                              cwd=str(cwd) if cwd else None)
 
     def close(self):
         self._dir.cleanup()

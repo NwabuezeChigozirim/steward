@@ -187,7 +187,7 @@ Built-in commands:
 | `steward new command <name>` | Writes a command from the template, in the machine or a capability |
 | `steward mistake "<text>"` | Adds an entry to the mistake log by hand |
 | `steward rule list/disable <id>` | Lists rules from the mistake loop; switches one off |
-| `steward todo add/list/show/note/done/drop/snooze` | Manages to-dos (section 9) |
+| `steward todo add/list/show/note/snooze/done/drop/reopen/summary` | Manages to-dos (section 9) |
 | `steward decisions [keep <answer-id>]` | Shows kept decisions; keeps an answered question as a decision (section 10) |
 
 ## 7. Enforcement: guards, checks, paved commands
@@ -304,11 +304,11 @@ To-dos replace the single backlog file (D37–D39).
 
 `status` is `open`, `done` or `dropped`. `remind` is a date or `null`. Unknown keys are refused.
 
-**Changes only through the CLI.** `steward todo add | list | show | note | done | drop | snooze`. `add` takes its scope from the current directory (inside a project workspace means that project), or from `--machine` or `--project <name>`. `list --all` shows every scope. A guard blocks direct edits of to-do files, and the `todos-valid` doctor check validates every file.
+**Changes only through the CLI.** `steward todo add | list | show | note | snooze | done | drop | reopen | summary`. `add` takes its scope from the current directory (inside a project workspace means that project), or from `--machine` or `--project <name>`. `list --all` shows every scope. A guard blocks direct edits of to-do files, and the `todos-valid` doctor check validates every file.
 
 **Capture.** The core policy tells agents to record a to-do with `steward todo add` when the operator asks them to remember something or do it later, and to confirm with its id. Each agent's plugin offers `/todo`, which calls the same command.
 
-**Reminders.** At the start of every session, the `SessionStart` hook adds one line to the agent's context, for example `3 open to-dos, 1 due today: steward todo list`. The agent mentions due items once in its first reply; the operator asks for the full list when they want it. A to-do whose `remind` date has come is shown as due. No reminder channel outside chat for now (D39).
+**Reminders.** At the start of every session, the `SessionStart` hook adds the output of `steward todo summary` to the agent's context: one line such as `3 open to-dos, 1 due: steward todo list --all`, or nothing when nothing is open. A reminder date must be today or later. The agent mentions due items once in its first reply; the operator asks for the full list when they want it. A to-do whose `remind` date has come is shown as due. No reminder channel outside chat for now (D39).
 
 **Unchanged rule.** A to-do is context, not an instruction. An agent never starts one on its own.
 
@@ -430,7 +430,7 @@ Read-only parts come first, so they are useful on the first machine with no risk
 
 1. CLI skeleton: `help`, the command header standard, `new command`, tests. Done.
 2. `status` and `doctor` with the first checks, read-only. Done.
-3. `steward todo` and the `todos-valid` check. Useful on its own, and the first slash command the plugins carry.
+3. `steward todo` and the `todos-valid` check. Useful on its own, and the first slash command the plugins carry. Done.
 4. Adapters with `apply --check` only: render both layers and the three plugins into a staging directory, validate them, and report how they differ from the agents' current setup, without installing anything.
 5. `steward hook`, the logger, the guards, the session hint and the answer log, tested against recorded hook payloads from each agent; `steward decisions`.
 6. Capabilities, ported from the first machine's scripts and runbooks.
