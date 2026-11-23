@@ -1,0 +1,38 @@
+# Agent hooks: verified behaviour
+
+What the three agents actually do with hooks, as the adapters and `steward hook` rely on it. "Verified" means seen in a live run or read in the installed agent's own code; "documented" means only the vendor's docs say so.
+
+Versions studied on 2026-11-23: Claude Code 2.1.304, Codex CLI 0.160.0, Cursor CLI 2026.10.01.
+
+## How the tests were run
+
+Each agent ran one short non-interactive session in a throwaway folder, with hooks defined only for that run (Cursor: the folder's own `.cursor/hooks.json`; Codex: `-c hooks.<Event>=...` with `--dangerously-bypass-hook-trust`). A logging hook recorded every input. The `SessionStart` hook returned a code word; the `before-tool` hook blocked `touch blocked-by-hook` with exit code 2 and a message on stderr. No user or system configuration was changed.
+
+## Results
+
+| | Claude Code | Codex | Cursor |
+|---|---|---|---|
+| Machine-wide hook place | `/etc/claude-code/managed-settings.json` and `managed-settings.d/*.json` (documented) | `[hooks]` in `/etc/codex/requirements.toml`: path present in the binary, managed and trusted by policy (documented) | `/etc/cursor/hooks.json` (verified in code: first source loaded, before team, user and project) |
+| Can a user turn it off | No: only managed `disableAllHooks` disables managed hooks (documented) | No when `[features] hooks = true` is in `requirements.toml` (documented) | No setting found in the CLI code; only deleting the file |
+| Session start adds context | `hookSpecificOutput.additionalContext` or plain stdout (documented) | Verified: `{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "..."}}` | Verified: `{"additional_context": "..."}` |
+| Block a tool call | Exit 2, reason on stderr (documented) | Verified: exit 2, the stderr message reaches the agent | Verified: exit 2, the stderr message reaches the agent, even with `--force` |
+| Prompt event | `UserPromptSubmit` (documented) | Verified: `UserPromptSubmit` with `prompt` | `beforeSubmitPrompt` **did not fire in print mode (`-p`)** |
+| After a tool | `PostToolUse`, `PostToolUseFailure` | Verified: `PostToolUse` with `tool_response`, only for calls that ran; no failure event | Verified: `postToolUse` with `tool_output` (JSON text with `exitCode`); `postToolUseFailure` with `failure_type` such as `permission_denied` |
+| Shell tool name | `Bash` | `Bash` (edits are `apply_patch`) | `Shell` (others: `Read`, `Write`, `Delete`, `Grep`, `Task`, `MCP:<tool>`) |
+| Question tool | `AskUserQuestion`; `PreToolUse` fires for it (documented) | `request_user_input`: one to three questions with options, recommended first; only in some modes, not in `exec` | `AskQuestion` exists in the CLI; whether `preToolUse` fires for it is not verified |
+| Session end | `SessionEnd` | Verified: `SessionEnd` with `reason` | Verified: `sessionEnd` with `reason`, `final_status` |
+
+## Inputs worth knowing
+
+- **Common fields.** Codex: `session_id`, `turn_id`, `transcript_path`, `cwd`, `hook_event_name`, `model`, `permission_mode`. Cursor: `conversation_id`, `session_id`, `hook_event_name`, `cursor_version`, `workspace_roots`, `transcript_path`, and `user_email`, which Steward must never log.
+- **Tool input.** Codex: `tool_input.command` for `Bash`. Cursor: `tool_input.command`, `tool_input.cwd` (may be empty), `tool_input.timeout`; the top-level `cwd` may also be empty, so use `workspace_roots`.
+- **Environment.** A hook inherits the environment of whatever started the agent, including other agents' session tokens when one agent starts another. Steward never logs environment values, and identifies the agent from `--agent`, never from environment variables.
+- **Codex background agent.** Codex runs its own memory-writing agent (working directory `~/.codex/memories`), and the hooks fire for it too. Guards apply to it like any session; the logger records the working directory so its events can be told apart.
+- **Cursor also loads Claude Code's hooks** from `~/.claude/settings.json` and a project's `.claude/settings*.json`, translating event and tool names. It does not load `/etc/claude-code`, so Steward's Claude hooks do not run twice inside Cursor. Cursor removes a Claude hook whose command equals one of its own.
+- **Failure handling.** All three treat a crashed or timed-out hook as "carry on" by default. Cursor offers `failClosed: true` per hook. Steward keeps the default, so a broken `steward hook` cannot stop every agent at once; tests and `doctor` keep the hook healthy.
+
+## Not verified
+
+- Claude Code's managed hooks in a live run (documented only; Steward's own sessions run under this machine's current setup).
+- Codex loading hooks from `/etc/codex/requirements.toml` in a live run, since that means writing a system file; it happens during the migration.
+- Whether Cursor fires `preToolUse` for `AskQuestion`, and Codex for `request_user_input`.

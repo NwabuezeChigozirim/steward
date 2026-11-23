@@ -264,7 +264,7 @@ Each agent gets Steward in two layers (D36), both generated from the same core b
 | | Claude Code | Codex | Cursor |
 |---|---|---|---|
 | Policy | `/etc/claude-code/CLAUDE.md` (managed memory) imports the rendered policy | `~/.codex/AGENTS.md` links to it (no machine-wide place exists) | `/AGENTS.md` link, and `~/.cursor/rules/00-steward.mdc` holding a generated copy |
-| Hooks to `steward hook` | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SessionEnd` in the drop-in `/etc/claude-code/managed-settings.d/50-steward.json`; users cannot disable managed hooks | The same events minus `PostToolUseFailure` in `/etc/codex/hooks.json`, kept on by `[features] hooks = true` in `/etc/codex/requirements.toml` | `sessionStart`, `beforeSubmitPrompt`, `preToolUse`, `postToolUse`, `postToolUseFailure`, `sessionEnd` in `/etc/cursor/hooks.json`; a deny from any source wins |
+| Hooks to `steward hook` | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SessionEnd` in the drop-in `/etc/claude-code/managed-settings.d/50-steward.json`; users cannot disable managed hooks | The same events minus `PostToolUseFailure`, as managed `[hooks]` in `/etc/codex/requirements.toml` with `[features] hooks = true`, trusted by policy and not switchable off by a user | `sessionStart`, `beforeSubmitPrompt`, `preToolUse`, `postToolUse`, `postToolUseFailure`, `sessionEnd` in `/etc/cursor/hooks.json`; a deny from any source wins |
 
 Where an agent has no machine-level place that a user cannot switch off, a `doctor` check (`agent-wiring`) reports a missing or disabled enforcement layer.
 
@@ -277,7 +277,7 @@ adapters/
   cursor/        template: the same for Cursor
 ```
 
-The three plugins are generated from the core and the enabled capabilities, never edited by hand, so they cannot drift apart (principle 13). Each template maps the core onto that agent's features; when a vendor changes its plugin format, only its template changes. Every slash command calls a `steward` command, so the behaviour is the same in every agent. Codex plugins have no slash commands, so each becomes a skill there. MCP servers are started through `steward mcp-run <name>`, which reads secrets at launch, so no secret value is written into any agent's settings (built in step 5). Generated plugins are validated with the agent's own tools where they exist (`claude plugin details` for token cost, `claude plugin eval` for behaviour).
+The three plugins are generated from the core and the enabled capabilities, never edited by hand, so they cannot drift apart (principle 13). Each template maps the core onto that agent's features, using only behaviour verified in `docs/agent-hooks.md` or the vendor's docs; when a vendor changes its plugin format, only its template changes. Every slash command calls a `steward` command, so the behaviour is the same in every agent. Codex plugins have no slash commands, so each becomes a skill there. MCP servers are started through `steward mcp-run <name>`, which reads secrets at launch, so no secret value is written into any agent's settings (built in step 5). Generated plugins are validated with the agent's own tools where they exist (`claude plugin details` for token cost, `claude plugin eval` for behaviour).
 
 The rendered policy is `/var/lib/steward/AGENTS.md`: the core policy followed by the `policy.md` of each enabled capability. Adapters change only a block they mark as their own in an existing file and leave the operator's other settings alone. `steward apply --check` reports drift in both layers. An agent that lacks a hook event falls back to the next level down: the matching `doctor` check catches the mistake after the fact.
 
@@ -329,7 +329,7 @@ How agents bring a decision to the operator, and which decisions are kept (D40â€
 | Check | `decisions-valid` validates every decision record. |
 | Skill and policy | The skill in each agent's plugin teaches the format; the core policy states when to ask. |
 
-On Codex and Cursor the guard and the answer log work only if their question tools trigger hooks; this is confirmed in build step 5. Where they do not, those agents use the text format and the written rule.
+Codex (`request_user_input`) and Cursor (`AskQuestion`) have question tools too; the guard and the answer log work there only if their pre-tool hooks fire for them, which is checked in build step 5. Where they do not, those agents use the text format and the written rule.
 
 **Two tiers of record (D41).**
 
@@ -456,7 +456,7 @@ Every step has a way back. Steps that change shared agent configuration or live 
 
 ## 15. Open design questions
 
-1. **Policy text for Codex and Cursor.** Neither documents a machine-wide place for the policy text, only per-user locations (`~/.codex/AGENTS.md`, `~/.cursor/rules/`, `/AGENTS.md`). Their hooks do have machine-wide places (`/etc/codex/hooks.json` with `requirements.toml`, and `/etc/cursor/hooks.json`). The `agent-wiring` check reports a removed policy file. Whether a Cursor user can disable `/etc/cursor/hooks.json` is undocumented.
+1. **Policy text for Codex and Cursor.** Neither documents a machine-wide place for the policy text, only per-user locations (`~/.codex/AGENTS.md`, `~/.cursor/rules/`, `/AGENTS.md`). Their hooks do have machine-wide places (`/etc/codex/requirements.toml` and `/etc/cursor/hooks.json`). The `agent-wiring` check reports a removed policy file. The Cursor CLI has no setting to disable `/etc/cursor/hooks.json` (checked in its code).
 2. **The license** for the public release (MIT or Apache-2.0), decided before publication.
-3. **Question tools in Codex and Cursor.** Whether they trigger hooks, so the decision guard and answer log work there (build step 5).
+3. **Question tools in Codex and Cursor.** Both have one (`request_user_input` in Codex, `AskQuestion` in Cursor). Whether their pre-tool hooks fire for it is checked in build step 5. See `docs/agent-hooks.md`.
 4. **GitHub plan.** Whether protecting a private rules repository needs a paid plan, checked before step M5 (D33).

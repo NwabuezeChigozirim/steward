@@ -11,6 +11,7 @@ Status: build steps 1–4 of 9 done: the CLI skeleton (`help`, `new-command`, he
 | [docs/overview.md](docs/overview.md) | What Steward is, how it fits together, and its 14 governing principles. Approved. |
 | [docs/decisions.md](docs/decisions.md) | The approved decisions D1–D44. |
 | [docs/design.md](docs/design.md) | The detailed design: layout, CLI, capabilities, adapters, mistake loop, core policy, build order, migration. Approved. |
+| [docs/agent-hooks.md](docs/agent-hooks.md) | What Claude Code, Codex and Cursor really do with hooks, verified on this machine. |
 | [docs/command-standard.md](docs/command-standard.md) | How to write a `steward` command or doctor check: header, rules, exit codes, check protocol. |
 
 ## Try it

@@ -86,7 +86,7 @@ class RenderTest(EnvironmentCase):
         self.assertEqual(sorted(targets), sorted([
             "/var/lib/steward/AGENTS.md", "/etc/claude-code/CLAUDE.md",
             "/etc/claude-code/managed-settings.d/50-steward.json", f"{home}/.codex/AGENTS.md",
-            "/etc/codex/hooks.json", "/etc/codex/requirements.toml", "/AGENTS.md",
+            "/etc/codex/requirements.toml", "/AGENTS.md",
             f"{home}/.cursor/rules/00-steward.mdc", "/etc/cursor/hooks.json"]))
         policy = (ROOT / "core" / "policy.md").read_text()
         self.assertEqual(targets["/var/lib/steward/AGENTS.md"].content, policy)
@@ -101,9 +101,11 @@ class RenderTest(EnvironmentCase):
         self.assertEqual(claude["PreToolUse"][0]["matcher"], "*")
         self.assertTrue(claude["PreToolUse"][0]["hooks"][0]["command"].endswith("hook --agent claude-code before-tool"))
         self.assertNotIn("matcher", claude["SessionStart"][0])
-        codex = json.loads(targets["/etc/codex/hooks.json"].content)["hooks"]
-        self.assertEqual(set(codex), {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SessionEnd"})
-        self.assertEqual(tomllib.loads(targets["/etc/codex/requirements.toml"].content), {"features": {"hooks": True}})
+        codex = tomllib.loads(targets["/etc/codex/requirements.toml"].content)
+        self.assertEqual(codex["features"], {"hooks": True})
+        self.assertEqual(set(codex["hooks"]), {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SessionEnd"})
+        self.assertEqual(codex["hooks"]["PreToolUse"][0]["matcher"], ".*")
+        self.assertTrue(codex["hooks"]["PreToolUse"][0]["hooks"][0]["command"].endswith("hook --agent codex before-tool"))
         cursor = json.loads(targets["/etc/cursor/hooks.json"].content)
         self.assertEqual(cursor["version"], 1)
         self.assertTrue(cursor["hooks"]["preToolUse"][0]["command"].endswith("hook --agent cursor before-tool"))
@@ -136,14 +138,14 @@ class RenderTest(EnvironmentCase):
         for artifact in artifacts:
             if artifact.staged == "plugins/cursor/steward/skills/todo/SKILL.md":
                 artifact.content = artifact.content.replace("name: todo", "name: other")
-            if artifact.staged == "enforcement/codex/etc/codex/hooks.json":
-                artifact.content = "{not json"
+            if artifact.staged == "enforcement/codex/etc/codex/requirements.toml":
+                artifact.content = "[features\nhooks = true"
         with tempfile.TemporaryDirectory() as scratch:
             render.write_tree(artifacts, Path(scratch))
             problems, _ = render.validate(Path(scratch), artifacts)
         subjects = {s for s, _ in problems}
         self.assertIn("plugins/cursor/steward/skills/todo/SKILL.md", subjects)
-        self.assertIn("enforcement/codex/etc/codex/hooks.json", subjects)
+        self.assertIn("enforcement/codex/etc/codex/requirements.toml", subjects)
 
     def test_core_skills_are_portable(self):
         _, artifacts = self.render()
