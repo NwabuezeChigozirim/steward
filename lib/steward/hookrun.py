@@ -9,7 +9,7 @@ import os
 import re
 import sys
 
-from steward import decisions, events, guards, todos
+from steward import decisions, events, guards, paths, todos
 from steward.hookio import AGENTS, EVENTS, context_output, parse
 from steward.shell import approved
 
@@ -20,6 +20,7 @@ CORRECTION = re.compile(
 
 
 def todo_summary() -> str:
+    parts = []
     open_items, due = 0, 0
     for scope in todos.all_scopes():
         items, _ = todos.scan(scope)
@@ -27,9 +28,18 @@ def todo_summary() -> str:
             if todo.data["status"] == "open":
                 open_items += 1
                 due += todo.due
-    if not open_items:
-        return ""
-    return f"Steward: {open_items} open to-dos" + (f", {due} due" if due else "") + ": steward todo list --all"
+    if open_items:
+        parts.append(f"{open_items} open to-dos" + (f", {due} due" if due else "") + ": steward todo list --all")
+    if "secrets" in paths.enabled_capabilities():
+        from steward import secretsindex
+        try:
+            owed = len(secretsindex.owed(secretsindex.load()))
+        except secretsindex.SecretError:
+            owed = 0
+            parts.append("the secrets index is invalid: steward doctor secrets-index")
+        if owed:
+            parts.append(f"{owed} secrets owe a rotation: steward secret list --exposed")
+    return ("Steward: " + "; ".join(parts)) if parts else ""
 
 
 def session_start(agent: str, event, dry_run: bool) -> int:
