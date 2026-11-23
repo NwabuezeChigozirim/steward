@@ -180,3 +180,12 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | D76 | The engine is restic. Backups are encrypted so that two keys can open them: the operator's and a machine key in the secrets home, so the machine can restore itself and off-site copies are unreadable to anyone else. The restic repository password is tracked as a critical secret. |
 | D77 | The off-site target is chosen when backups are built; until then backups stay on the machine. A paid target needs the operator's approval. |
 | D78 | The scattered dumps and backup files are moved into the backup home or deleted after the operator approves each one, and `home-layout` keeps it that way. Not chosen: restore drills, freshness and integrity checks, and automatic snapshots before deploys and migrations. |
+
+### tools
+
+| # | Decision |
+|---|---|
+| D79 | Every tool is registered: a `tool.json` per tool (name, version, source, checksum, purpose, installed by, update method, who may run it); `steward tool add / list / info / remove`; new tools install under `/opt/steward-tools/` with links in `/usr/local/bin`; `doctor` flags unregistered commands on the PATH and tools under `/opt`. Existing tools are registered where they are during the migration. |
+| D80 | Installs are pinned and verified: `steward tool add` needs a pinned version plus a checksum or a signed source (apt repository, npm integrity); a guard blocks piping a download into a shell and points to `steward tool add`. |
+| D81 | Updates: `steward tool outdated` lists pending updates for system packages, npm and registered tools, and updates run through a recording command. Agent CLIs keep their own automatic updates, with their versions recorded. |
+| D82 | The allowed host packages become a JSON list checked by `doctor`, and each tool states whether the workspace account may run it, with links and permissions following. |
