@@ -1,0 +1,16 @@
+{
+  "id": "T-20261123-w2pm",
+  "title": "Run agents as a non-root user with sudo only for approved commands (least privilege)",
+  "scope": "project:steward",
+  "status": "open",
+  "added": "2026-11-23",
+  "added_by": "claude-code",
+  "remind": null,
+  "closed": null,
+  "notes": [
+    {
+      "date": "2026-11-23",
+      "text": "Saved for later in the secrets review (D52)"
+    }
+  ]
+}

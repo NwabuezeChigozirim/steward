@@ -1,0 +1,16 @@
+{
+  "id": "T-20261123-iadt",
+  "title": "Encrypted recovery export: steward secret backup, all secret files encrypted to the operator's SSH key",
+  "scope": "project:steward",
+  "status": "open",
+  "added": "2026-11-23",
+  "added_by": "claude-code",
+  "remind": null,
+  "closed": null,
+  "notes": [
+    {
+      "date": "2026-11-23",
+      "text": "Saved for later in the secrets review (D52)"
+    }
+  ]
+}

@@ -115,3 +115,12 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | D46 | The operator's identity is enforced everywhere: name and email set machine-wide for every account, `user.useConfigOnly` so Git never guesses an identity, and author and committer must be on the operator's allowed-identities list in the machine repository (with per-repository entries for the operator's other emails). |
 | D47 | Loopholes closed: a `pre-push` hook scans every outgoing commit and annotated tag (author, committer, trailers); a guard blocks hook-path overrides, identity overrides with other identities, and edits to the installed hooks. |
 | D48 | Saved for later as improvements (Steward project to-dos): signed commits, authorship beyond Git (files, manifests, image labels), a GitHub Action against cloud-agent commits, GitHub API and MCP coverage in the attribution guard, and an incoming-commit check. |
+
+### secrets
+
+| # | Decision |
+|---|---|
+| D49 | The secrets index is structured: `secrets.json` in the machine repository (name, location, used by, recovery entry, status), the `steward secret list / where / add / exposed / rotated / retire` commands, and a `doctor` check that every listed file exists with safe modes and every secret file is listed. Values are never stored in it. |
+| D50 | An exposed secret is tracked until rotated: `steward secret exposed` marks it, logs the event and adds a rotation to-do with a reminder; the session-start line shows how many rotations are owed. |
+| D51 | Secret files have one home, `/var/lib/steward/secrets/` (root, 0700 and 0600); existing ones move there during the migration, one at a time with their users updated. |
+| D52 | Not chosen now: keeping secrets out of agent settings (MCP bridge), paste detection in prompts, and the transcript scan. Saved for later: an encrypted recovery export, rotation intervals with overdue alerts, and running agents as a non-root user. |
