@@ -134,3 +134,12 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | D55 | Also built now: fail2ban, and alerts on logins from new addresses. The alert needs a channel outside chat, which D39 deferred; the channel is chosen when this is built. |
 | D56 | Saved for later: SSH reachable only over Tailscale. |
 | D57 | Applied on the first machine on 2026-11-23, at the operator's request and outside the build: SSH password login turned off with a keys-only drop-in read before cloud-init's, using the safe-apply steps (backup, validation, automatic revert, tests with password refused and key login working, then confirmation). This is the reference procedure for the SSH profile. |
+
+### exposure
+
+| # | Decision |
+|---|---|
+| D58 | `exposure.json` declares every public port and every web host, each with its class, reason, owner and an optional expiry date. Checks compare live listeners and routes with it; anything undeclared is a finding. |
+| D59 | New web apps are private by default: behind the login gate unless declared public with a reason. Coolify's automatic hostname is cleared before the first deploy, and a check flags any auto-generated hostname. |
+| D60 | Exposure upgrades: scheduled outside-in verification (private hosts must redirect to the login, also with a forged identity header; public hosts must answer with a valid certificate); expiring exposures flagged by `doctor` and the session line; a security-headers middleware on public routes (HSTS, frame protection, nosniff, referrer policy; opt-out per host with a reason); and path-level gating for public apps with private areas. |
+| D61 | A third class, tailnet-only: routes that answer only to Tailscale addresses, for admin panels such as Coolify. The classes are public, private (behind the login gate) and tailnet. |
