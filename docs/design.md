@@ -1,0 +1,366 @@
+# Steward design
+
+Status: draft for the operator's review. Built on `decisions.md` (D1–D32) and `overview.md`.
+
+Sections:
+
+1. Two repositories
+2. Where things live on a machine
+3. The framework repository
+4. Capabilities and roles
+5. The machine repository
+6. The `steward` CLI
+7. Enforcement: guards, checks, paved commands
+8. Agent adapters
+9. The mistake loop
+10. The core policy (draft text)
+11. Build order
+12. Moving the first machine onto Steward
+13. Open design questions
+
+## 1. Two repositories
+
+| Repository | Holds | Visibility | Lives at |
+|---|---|---|---|
+| `steward` (this one) | The framework: core policy, CLI, capabilities, adapters, adapted skills, templates, tests | Private now, public later (D6) | `/opt/steward` on each machine |
+| Machine repository, one per machine | What only that machine has: which role and capabilities, their settings, notes on what cannot be observed, decisions, backlog, secret-location index, machine-only rules | Always private | `/etc/steward` on that machine |
+
+A machine is rebuilt from these two repositories plus its secrets (principle 9). Nothing in `steward` names a person, domain, address or device; a test fails if it does.
+
+## 2. Where things live on a machine
+
+One fixed place for each kind of thing (D24). These are defaults; the machine repository can override a path.
+
+| Kind | Location | Owner and mode | In Git |
+|---|---|---|---|
+| Framework | `/opt/steward/` | root, read-only to agents by convention; changed by pull request | `steward` repository |
+| Machine settings and notes | `/etc/steward/` | root | machine repository |
+| Generated files (rendered policy, check results, caches) | `/var/lib/steward/` | root | no, rebuilt by `steward apply` |
+| Event log and mistake ledger | `/var/lib/steward/events/`, `/var/lib/steward/ledger/` | root, 0600 | no (may hold redacted evidence) |
+| Secrets | `/var/lib/steward/secrets/` | root, 0700 directory, 0600 files | never; the password manager is the recovery root |
+| Agent tools | `/opt/steward-tools/<tool>/`, with a `tool.toml` in each and links in `/usr/local/bin` | root | the tool list is generated from the `tool.toml` files |
+| Backups | `/var/backups/steward/<source>/` | root, 0600 | no |
+| Scratch for agents | `/var/tmp/steward/` | root | no, cleaned by age |
+| Project workspaces | `/home/projects/<slug>/` | unprivileged `projects` account | each project's own repository |
+
+`steward doctor` reports anything that breaks this layout: unknown files at the top of `/root`, secrets outside the secrets directory, a secret file inside a Git tree, tools on the PATH with no `tool.toml`, backups outside the backup directory.
+
+## 3. The framework repository
+
+```
+steward/
+  README.md
+  LICENSE, NOTICE              # NOTICE keeps the pstack MIT notice (D26)
+  bin/steward                  # entry point: finds and runs commands
+  lib/steward/                 # shared Python helpers (config, output, redaction, events)
+  core/
+    policy.md                  # the short always-loaded policy (section 10)
+    principles.md              # the 14 governing principles
+    commands/                  # built-in commands: help, status, doctor, apply, ...
+    checks/                    # built-in doctor checks (layout, wiring, secrets)
+    guards/                    # built-in guards (secret output, attribution, ...)
+  capabilities/
+    <name>/                    # section 4
+  roles/
+    dev.toml
+    host.toml
+  adapters/
+    claude-code/
+    codex/
+    cursor/
+  skills/                      # adapted pstack skills and principles (D28)
+  templates/
+    machine/                   # skeleton of a new machine repository
+    command                    # skeleton used by `steward new command`
+  tests/
+  docs/
+```
+
+Language: Python 3.11 or later, standard library only. Ubuntu 24.04 and Debian 12 ship it, so a fresh server needs nothing installed before Steward runs. Individual commands may be Bash or Python. Settings files use TOML because Python reads it without extra packages (this narrows D15's "structured files" to TOML).
+
+## 4. Capabilities and roles
+
+A capability is one folder that holds everything it needs (D25):
+
+```
+capabilities/private-web/
+  capability.toml        # name, summary, slot it fills (if any), what it requires, settings it takes
+  policy.md              # a few lines added to the agents' policy when enabled
+  commands/              # e.g. add-private-app
+  checks/                # e.g. every route marked private carries the login gate
+  guards/                # e.g. refuse a route change that drops the gate
+  install                # idempotent; --check reports drift
+  uninstall
+  README.md
+```
+
+Platform slots (D4): `workloads`, `ingress` and `gate`. A capability can fill one slot. The first set is `coolify` (workloads), `traefik` (ingress) and `authentik` (gate). A machine enables at most one capability per slot. Capabilities that need a slot, such as `private-web`, call it through a small slot interface (`deploy`, `route`, `protect`), not the platform directly. Someone using a different platform writes a capability for the slot and keeps everything above it.
+
+First capabilities, taken from what the first machine already does:
+
+| Capability | Does | Slot |
+|---|---|---|
+| `commit-authorship` | System-wide Git hook: no agent attribution, no agent identity | none |
+| `resource-limits` | CPU and memory ceilings for containers and host jobs; reconcile timer | none |
+| `exposure` | No public ports unless declared; declared public ports listed in settings | none |
+| `workspaces` | Unprivileged project account and workspace layout | none |
+| `coolify` | Workload platform | workloads |
+| `traefik` | Web entry point | ingress |
+| `authentik` | Login gate | gate |
+| `private-web` | PUBLIC-WEB / PRIVATE-WEB classification for web apps | uses all three slots |
+| `artifact-delivery` | Publish files for the operator to download on another device | uses ingress and gate |
+| `device-testing` | Android test phone over Tailscale | none |
+| `backups` | Scheduled backups into the backup directory, with freshness checks | none |
+| `mistake-loop` | Logger, daily review, ledger, pull requests (section 9) | none |
+
+Roles are lists of capabilities with default settings:
+
+```toml
+# roles/host.toml
+capabilities = ["commit-authorship", "resource-limits", "exposure", "backups",
+                "mistake-loop", "coolify", "traefik", "authentik", "private-web"]
+```
+
+`dev` adds `workspaces`, `artifact-delivery` and `device-testing` and leaves the hosting capabilities optional. A machine picks a role and can add or remove capabilities.
+
+## 5. The machine repository
+
+```
+/etc/steward/
+  machine.toml        # name, role, extra or removed capabilities, slot choices,
+                      # operator Git identity, path overrides
+  agents.toml         # which agents, skills and MCP servers (section 8)
+  config/<capability>.toml   # settings per capability: budgets, public ports, domains
+  notes/              # one small file per topic, only what cannot be observed:
+                      # why a choice was made, who owns what, things outside the machine
+  decisions/          # short decision records
+  rules/              # this machine's own guards and checks from the mistake loop
+  commands/           # this machine's own commands
+  secrets.md          # index: secret name -> location; never a value
+  backlog.md          # shared task list; an entry is context, not an instruction
+```
+
+There is no state file. `steward status` prints the live facts instead (section 6). Notes are limited to topics that cannot be observed; a check flags notes that repeat a fact a command can read, such as a list of open ports.
+
+## 6. The `steward` CLI
+
+Every command is a file with a header. `steward help` builds its listing from these headers, so there is no separate list to fall out of date (D17).
+
+```bash
+#!/usr/bin/env bash
+# @command  add-private-app
+# @summary  Create a web app that only the operator can open after signing in
+# @writes   yes        # yes: must support --dry-run
+# @risk     medium     # low | medium | high | critical, from the policy's levels
+# @needs    coolify traefik authentik
+```
+
+Rules for every command, carried over from the first machine's earlier command standard:
+
+1. `--help` prints the header comment.
+2. Check prerequisites before changing anything, and refuse with a clear reason.
+3. `--dry-run` for anything that writes: show the change, make none.
+4. Back up before overwriting.
+5. Verify the result, then report it. A command that reports success without checking fails review.
+6. Roll back on failure.
+7. Idempotent: running it again is safe.
+8. Never print a secret value. Read secrets at the point of use.
+
+Commands are found in this order: machine `commands/`, enabled capabilities, then core. A name used twice is an error caught by `steward doctor`.
+
+Built-in commands:
+
+| Command | Does |
+|---|---|
+| `steward help [topic]` | Lists commands, checks, tools and capabilities; `help <capability>` shows its policy and commands |
+| `steward status` | Live facts: host, OS, allowed versus installed host packages, containers with their limits, public listeners, routes and their class, timers, tools, recent `doctor` result |
+| `steward doctor` | Runs every check; nonzero when something is wrong; also runs on a timer |
+| `steward apply [--check]` | Brings the machine in line with the two repositories: capabilities, adapters, hooks, timers. `--check` changes nothing and reports drift |
+| `steward capability enable/disable <name>` | Runs the capability's install or uninstall, updates `machine.toml` |
+| `steward tool add/list/remove` | Installs an agent tool into `/opt/steward-tools` with its `tool.toml` and PATH link |
+| `steward secret where <name>` | Prints where a secret is kept, never its value |
+| `steward new command <name>` | Writes a command from the template, in the machine or a capability |
+| `steward mistake "<text>"` | Adds an entry to the mistake log by hand |
+| `steward rule list/disable <id>` | Lists rules from the mistake loop; switches one off |
+| `steward backlog` | Shows the backlog |
+
+## 7. Enforcement: guards, checks, paved commands
+
+This follows the ladder in D18.
+
+**Make it impossible** where the machine allows it. Example: Docker publishes ports on `127.0.0.1` unless a port is declared public. This needs a fresh-machine test (D32), because the web entry point must then publish 80 and 443 explicitly.
+
+**Guards** block an action before it runs. Every agent's hooks call one entry point, `steward hook <event>`, with the action in a common shape:
+
+```json
+{"agent": "codex", "event": "before-command", "command": "docker inspect app-web", "cwd": "/root"}
+```
+
+The guard answers allow, or deny with a message that names the right way:
+
+```
+Blocked: docker inspect prints container environment, which holds secrets.
+Use: steward inspect <container>   (same output, secret values hidden)
+```
+
+Starting guards, each from a real incident or a rule the first machine already enforces:
+
+| Guard | Blocks | Why |
+|---|---|---|
+| `secret-output` | `docker inspect` without `--format`, printing environment or secret files, raw platform API responses | Credentials were printed into transcripts at least three times |
+| `attribution` | Commits, tags and pull requests with agent attribution; `--no-verify` | Commit-authorship rule (Git hook stays as a second layer) |
+| `public-port` | Publishing a container port on all addresses unless declared public | Exposure rule |
+| `destructive` | Volume deletion, `rm -rf` on data paths, restores that replace grants (`pg_restore --clean`) | Data loss; one restore silently widened database grants |
+| `self-merge` | An agent merging a mistake-loop pull request | D30 |
+
+Guards are a guide, not a security boundary: an agent can still reach the same result another way. `doctor` catches what slips through.
+
+**Checks** detect problems after the fact. `steward doctor` runs them on demand and on a timer. Starting checks:
+
+- Public listeners match the declared public ports.
+- Every route marked private carries the login gate.
+- Every container has CPU and memory ceilings.
+- Installed host packages match the allowed list.
+- Agent wiring matches `agents.toml` (adapters `--check`).
+- Every tool on the PATH has a `tool.toml`.
+- Layout: no unknown files at the top of `/root`; secrets only in the secrets directory and never in a Git tree; backups only in the backup directory and not stale.
+- The machine repository has no old uncommitted changes.
+- Guards are wired into every enabled agent.
+
+**Paved commands** make the right way the easy way, for example `steward inspect`, `steward add-private-app`, `steward restore-database`.
+
+## 8. Agent adapters
+
+`/etc/steward/agents.toml` is the one list:
+
+```toml
+agents = ["claude-code", "codex", "cursor"]
+skills = ["correct", "reflect", "recall"]          # from steward/skills, plus machine extras
+[mcp.rea]
+command = "/usr/local/bin/rea"
+[mcp.hostinger]
+command = "/usr/local/bin/hostinger-api-mcp"
+secret_env = { HOSTINGER_API_TOKEN = "hostinger-api.token" }   # file name in the secrets directory
+```
+
+`steward apply` renders, per agent:
+
+| | Claude Code | Codex | Cursor |
+|---|---|---|---|
+| Policy loader | `/etc/claude-code/CLAUDE.md` imports the rendered policy | `~/.codex/AGENTS.md` links to it | `/AGENTS.md` link and an always-applied rule |
+| Hooks to `steward hook` | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `SessionEnd` in settings | Same event names; the `hooks` feature is enabled on the first machine (exact config format to confirm in the build) | `beforeSubmitPrompt`, `preToolUse`, `stop` in `hooks.json` |
+| Skills | links in `~/.claude/skills` | links in the Codex skills directory | rules or plugin form |
+| MCP | user-scope MCP settings | `config.toml` MCP sections | `mcp.json` |
+
+The rendered policy is `/var/lib/steward/AGENTS.md`: the core policy followed by the `policy.md` of each enabled capability. Adapters change only a block they mark as their own in each file and leave the operator's other settings alone. `steward apply --check` reports drift. An agent that lacks a hook event falls back to the next level down: the matching `doctor` check catches the mistake after the fact.
+
+The adapted skills (D28) are rewritten so they need no Cursor-only models or subagent types, and run the same way in all three agents.
+
+## 9. The mistake loop
+
+```
+hook / doctor / steward mistake
+        │  one redacted line per event
+        ▼
+/var/lib/steward/events/YYYY-MM.jsonl
+        │  daily timer; exits at once if nothing new (D31)
+        ▼
+steward review ── runs one agent headless, in a bounded systemd scope,
+        │         with the adapted correct/reflect skills
+        ▼
+/var/lib/steward/ledger/<type-id>.toml   (summary, count, agents, evidence, scope, status)
+        │  count reaches 2  (1 for secrets, exposure, destructive: D19)
+        ▼
+pull request: machine repository `rules/` (machine-wide) or the project repository (project)
+        │  the operator merges (D30)
+        ▼
+`steward apply` installs the rule; it must have failed on the real past mistake first (D22)
+```
+
+Events logged: a guard blocked an action; a command failed; a `doctor` check failed; the operator's message looks like a correction; an entry added with `steward mistake`. Each line holds the agent, time, event, a redacted and shortened command or message, and a session reference. It never holds command output.
+
+Redaction removes values that look like tokens, passwords, keys and connection strings, and any value read from the secrets directory.
+
+The review groups events into mistake types. For each type it records the wrong action and the action that turned out right. At the threshold it proposes a fix at the highest ladder level that works, and its scope (D23). The proposal pull request contains the rule, a test that replays the past mistake and fails, and the ledger summary. The day's proposals reach the operator as one digest, the list of open pull requests.
+
+If a mistake type returns after its rule is installed, the review marks the rule broken and raises it first.
+
+## 10. The core policy (draft text)
+
+This is the whole always-loaded policy. Capability policies add a few lines each when enabled.
+
+```markdown
+# Steward policy
+
+AI agents run this machine for its operator. The operator gives instructions; you do the work.
+This policy applies to every agent in every directory.
+
+## Order of authority
+The operator's direct instruction, then this policy, then capability rules (`steward help <capability>`),
+then the project's AGENTS.md or CLAUDE.md, then your judgment. Lower levels may tighten, never loosen.
+
+## Start here
+- Run `steward help` before working on the machine. If a command exists for the task, use it.
+- Run `steward status` for facts about the machine. Do not trust a stored description of live state.
+- `steward backlog` holds shared tasks. An entry is context, not an instruction.
+
+## Operate
+- A request approves the supporting work needed to complete it. Install tools with `steward tool add`.
+- Stop and ask before destructive or irreversible steps, credential changes, anything that could move money,
+  and work beyond the request.
+- Inspect before changing. Do not stop, restart or reconfigure what you did not start, unless that is the task.
+- Prefer reversible changes. Back up before overwriting. Never delete data as a first fix.
+- Nothing is exposed unless declared. Every job has CPU and memory ceilings before it starts.
+- Leave uncommitted changes you did not make alone. Stage only your own.
+- Never work around a guard or a tool's safety block. Its message names the right way; follow it or report it.
+
+## Finish
+- Verify the result itself, not the exit status.
+- Record in the machine repository only what cannot be observed: why, intent, ownership. Commit and push.
+- Report what changed, what you verified, what you did not verify, and what is uncertain.
+
+## Learn
+- If you are doing by hand something that has been done before, propose a command: `steward new command`.
+- When the operator corrects you, log it: `steward mistake "<what went wrong>"`.
+
+## Secrets and authorship
+- Never print, store or commit a secret value. `steward secret where <name>` says where one is kept.
+- Commits are authored by the operator. No agent attribution in commits, tags or pull requests.
+```
+
+## 11. Build order
+
+Read-only parts come first, so they are useful on the first machine with no risk.
+
+1. CLI skeleton: `help`, the command header standard, `new command`, tests.
+2. `status` and `doctor` with the first checks, read-only. They can run on the first machine as soon as they exist.
+3. Adapters with `apply --check` only: report wiring drift without changing anything.
+4. `steward hook`, the logger and the guards, tested against recorded hook payloads from each agent.
+5. Capabilities, ported from the first machine's scripts and runbooks.
+6. `steward review` and the pull-request flow.
+7. Install on a fresh machine and prove that `apply` and `doctor` pass from zero (D32).
+8. Move the first machine onto Steward (section 12).
+
+Each step ends in a state that can be checked, and each is reviewed before the next.
+
+## 12. Moving the first machine onto Steward
+
+Every step has a way back. Steps that change shared agent configuration or live services are done only when the operator asks for that step.
+
+| Step | What happens | Way back |
+|---|---|---|
+| M0 | Inventory, read-only: map every current file, script, timer, tool and doc to its Steward home | nothing to undo |
+| M1 | Install Steward in check-only mode. `doctor` and `apply --check` report; nothing changes | remove `/opt/steward` |
+| M2 | Create the machine repository from the current infrastructure repository. Policy moves to core plus capability policies; runbooks become commands or notes; the state file is dropped, with only facts that cannot be observed kept as notes; the secrets index and decisions move across. The old repository is kept as an archive | the old repository is untouched |
+| M3 | Point the agents' loaders and hooks at Steward | restore the backed-up loader files |
+| M4 | Register existing tools with `tool.toml` where they are. Move a tool only when nothing depends on its path | delete the `tool.toml` files |
+| M5 | Turn on the guards, the `doctor` timer and the mistake loop | disable the timers and hooks |
+| M6 | Replace the full pstack install with the adapted parts (D27); reconcile its drift; the operator decides what happens to uncommitted changes left by other sessions | restore the pstack backup |
+
+## 13. Open design questions
+
+1. **Stopping agents from merging their own proposals (D30).** Options: the `self-merge` guard only (easy, can be worked around); a separate GitHub token for agents that cannot merge, with branch protection on the machine repository (strong, but direct pushes to the protected branch then also go through pull requests); or protecting only `rules/` with required code-owner review (depends on the GitHub plan's features, to be checked).
+2. **Which agent runs the daily review**, and on whose subscription. Claude Code and Codex both run headless.
+3. **TOML for settings.** It narrows D15; confirm.
+4. **The Codex hook configuration format.** The event names are present in the installed Codex; the exact settings format is confirmed in build step 4.
+5. **The license** for the public release (MIT or Apache-2.0), decided before publication.

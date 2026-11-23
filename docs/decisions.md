@@ -1,0 +1,77 @@
+# Decisions
+
+The operator approved these decisions on 2026-11-23. They are the basis for the design in `design.md`. Change one only with the operator's approval, and record the change here.
+
+"Operator" is the person who gives the agents their instructions. "Machine" is a server that Steward runs on.
+
+## A. Goal and scope
+
+| # | Decision |
+|---|---|
+| D1 | Build a portable framework that turns a machine into one the operator's agents run. The operator gives instructions; the agents set up what they need and do the work within enforced limits. |
+| D2 | Support Claude Code, Codex and Cursor from the start. No dependence on one agent vendor. |
+| D3 | Version 1 targets Linux servers only. macOS and Windows are out of scope. |
+| D4 | Platform-neutral. The core requires one workload platform, one web entry point and one login gate. Coolify, Traefik and Authentik are the first plug-in for those slots. |
+| D5 | Leave room for machine roles, such as a development machine and a hosting machine. Coordination between machines comes later. |
+| D6 | Build privately, publish as open source later. The framework holds nothing personal: no domains, addresses, devices, projects or Git identities. Those live only in each machine's own repository. |
+| D7 | The framework is about the environment: making the machine push every agent toward good results. Coding style and product workflow are out of scope. |
+
+## B. Process
+
+| # | Decision |
+|---|---|
+| D8 | Three phases: (1) review of the existing setup, done; (2) design, approved by the operator; (3) build in this workspace, then move the first machine onto Steward. |
+| D9 | No changes to the first machine's live configuration until the design is approved. |
+| D10 | Order of phase 2: this register, then the overview and governing principles, then the detailed design. |
+
+## C. Where information lives
+
+| # | Decision |
+|---|---|
+| D11 | Rules and intent are Markdown in Git, one small file per topic. The policy every agent loads at startup stays very short. |
+| D12 | Current facts are read from the live machine by commands, not stored. Documents record only what cannot be observed: why, owner, intent, and things outside the machine. |
+| D13 | Procedures become commands. Prose shrinks to "run X". |
+| D14 | History lives in the Git log and short decision records, not in a state file. |
+| D15 | Settings that scripts read live in small structured files in Git. |
+| D16 | No retrieval database, no cloud database and no MCP server for now. Revisit when there are several machines. If structured data outgrows files, SQLite is the next step. |
+
+## D. Enforcement
+
+| # | Decision |
+|---|---|
+| D17 | Anything repeatable becomes code behind one CLI. The CLI lists its commands from a header in each one, with no separate list to fall out of date. Every command has `--help`, a dry run for anything that writes, verification of its result, and never prints secret values. |
+| D18 | Enforcement ladder, strongest first: make it impossible; a hook that blocks it; a check that detects it; a command that does it the right way; a written rule, last, only for judgment calls. |
+| D19 | Write a command or check on the second occurrence of a mistake. Secrets, exposure and destructive actions get one on the first. |
+
+## E. Repeated-mistake loop
+
+| # | Decision |
+|---|---|
+| D20 | One small logger, called from the hooks of every agent, writes redacted events to one shared log: blocked actions, failed commands, `doctor` findings and operator corrections. Mistakes count per machine, not per agent. The operator can add an entry by hand. |
+| D21 | A scheduled agent run groups new entries into mistake types in a ledger. At two occurrences it drafts a fix with its ladder level and scope. The correct action becomes the command; the wrong action becomes the test the rule must catch. |
+| D22 | The operator approves machine-wide fixes. Project fixes go into the project as a reviewable change. Every rule must fail on the real past mistake before it is accepted, and every rule can be switched off. |
+| D23 | Scope is machine-wide (shared systems, or two or more projects), role, this machine only, or project. When unsure, start at project level and promote when the same type appears in a second project. |
+
+## F. Organisation
+
+| # | Decision |
+|---|---|
+| D24 | One fixed place for each kind of thing: framework code, machine settings, generated state, tools, secrets, backups and workspaces. Agent tools are installed only through the CLI, so every agent finds them. No loose files in the administrator's home directory. |
+| D25 | One folder per capability, holding its policy text, commands, checks, and install and uninstall steps. Adding or removing a capability means adding or removing one folder. |
+
+## G. pstack
+
+| # | Decision |
+|---|---|
+| D26 | Take only the parts of pstack the framework needs, not the whole package. pstack is MIT-licensed; copied parts keep its copyright notice. |
+| D27 | Leave any existing full pstack installation on the first machine alone until the migration. |
+| D28 | The parts taken are the skills `correct`, `reflect` and `recall`, and the principles "encode lessons in structure", "build the lever", "prove it works", "make operations idempotent" and "fix root causes". They are adapted to work the same on all three agents. |
+
+## H. Settled open items
+
+| # | Decision |
+|---|---|
+| D29 | The framework is called Steward and its CLI `steward`. Check that the name is available on GitHub and npm before the public release. |
+| D30 | Machine-wide fixes are approved by pull request; merging is the approval. Agents must not be able to merge their own proposals. |
+| D31 | The scheduled review runs daily and is skipped when nothing is new. Proposals reach the operator as one digest. |
+| D32 | Testing on a fresh machine, including binding Docker ports to the loopback address by default, happens in phase 3. The operator chooses the test method then; a paid test server needs the operator's approval. |
