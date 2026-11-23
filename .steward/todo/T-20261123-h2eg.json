@@ -1,0 +1,16 @@
+{
+  "id": "T-20261123-h2eg",
+  "title": "Authorship beyond Git: no agent footers in files; operator identity in manifests, image labels, licence headers",
+  "scope": "project:steward",
+  "status": "open",
+  "added": "2026-11-23",
+  "added_by": "claude-code",
+  "remind": null,
+  "closed": null,
+  "notes": [
+    {
+      "date": "2026-11-23",
+      "text": "Parked in the commit-authorship review (D48)"
+    }
+  ]
+}

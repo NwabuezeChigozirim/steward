@@ -1,6 +1,6 @@
 # Decisions
 
-The operator approved these decisions on 2026-11-23. D33–D35 settle the design's open questions and narrow D15 and D30. D36–D39 add native agent plugins and to-dos. D40–D44 add the operator-decision standard. They are the basis for the design in `design.md`, which the operator approved on 2026-11-23. Change one only with the operator's approval, and record the change here.
+The operator approved these decisions on 2026-11-23. D33–D35 settle the design's open questions and narrow D15 and D30. D36–D39 add native agent plugins and to-dos. D40–D44 add the operator-decision standard. D45 onward come from the capability reviews. They are the basis for the design in `design.md`, which the operator approved on 2026-11-23. Change one only with the operator's approval, and record the change here.
 
 "Operator" is the person who gives the agents their instructions. "Machine" is a server that Steward runs on.
 
@@ -102,3 +102,16 @@ The operator approved these decisions on 2026-11-23. D33–D35 settle the design
 | D42 | Each option shows its pros, its cons, and how easy it is to undo. A recommended option comes first with its reason. An unclear answer is asked again, never guessed. |
 | D43 | Agents ask only for the operator's decisions: high or critical risk, hard to undo, money, credentials, scope, taste, or anything the operator said they want to decide. Otherwise they choose the sensible default and say so. |
 | D44 | Kept decisions are one JSON file each, with a generated register (`steward decisions`). This replaces D14's Markdown decision records. |
+
+## L. Capability reviews
+
+Each capability is reviewed before it is built (operator, 2026-11-23): what it does today, its weaknesses, upgrades and security hardening. The build follows these decisions; capabilities are built one at a time after every review is done.
+
+### commit-authorship
+
+| # | Decision |
+|---|---|
+| D45 | Attribution is removed automatically: a `prepare-commit-msg` hook strips agent attribution lines before the commit, `commit-msg` still rejects anything left, and every removal is logged to the mistake log. |
+| D46 | The operator's identity is enforced everywhere: name and email set machine-wide for every account, `user.useConfigOnly` so Git never guesses an identity, and author and committer must be on the operator's allowed-identities list in the machine repository (with per-repository entries for the operator's other emails). |
+| D47 | Loopholes closed: a `pre-push` hook scans every outgoing commit and annotated tag (author, committer, trailers); a guard blocks hook-path overrides, identity overrides with other identities, and edits to the installed hooks. |
+| D48 | Saved for later as improvements (Steward project to-dos): signed commits, authorship beyond Git (files, manifests, image labels), a GitHub Action against cloud-agent commits, GitHub API and MCP coverage in the attribution guard, and an incoming-commit check. |

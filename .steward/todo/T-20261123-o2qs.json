@@ -1,0 +1,16 @@
+{
+  "id": "T-20261123-o2qs",
+  "title": "steward todo purge: remove an entry that must not be kept (private data, a secret), logged as an event",
+  "scope": "project:steward",
+  "status": "open",
+  "added": "2026-11-23",
+  "added_by": "claude-code",
+  "remind": null,
+  "closed": null,
+  "notes": [
+    {
+      "date": "2026-11-23",
+      "text": "Found when a parked to-do named private projects; drop keeps the text"
+    }
+  ]
+}

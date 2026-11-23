@@ -1,0 +1,16 @@
+{
+  "id": "T-20261123-mudq",
+  "title": "GitHub Action that fails pushes and PRs carrying agent authors or trailers (cloud agents)",
+  "scope": "project:steward",
+  "status": "open",
+  "added": "2026-11-23",
+  "added_by": "claude-code",
+  "remind": null,
+  "closed": null,
+  "notes": [
+    {
+      "date": "2026-11-23",
+      "text": "Parked in the commit-authorship review (D48)"
+    }
+  ]
+}
