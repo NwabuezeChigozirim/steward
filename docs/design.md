@@ -98,7 +98,7 @@ capabilities/private-web/
 
 Platform slots (D4): `workloads`, `ingress` and `gate`. A capability can fill one slot. The first set is `coolify` (workloads), `traefik` (ingress) and `authentik` (gate). A machine enables at most one capability per slot. Capabilities that need a slot, such as `private-web`, call it through a small slot interface (`deploy`, `route`, `protect`), not the platform directly. Someone using a different platform writes a capability for the slot and keeps everything above it.
 
-First capabilities, taken from what the first machine already does:
+The capabilities were reviewed one by one before building; `decisions.md` section L (D45–D90) is the authority on what each one does. First capabilities, taken from what the first machine already does, plus four added in the review (`secrets`, `access`, `tools`, `health`):
 
 | Capability | Does | Slot |
 |---|---|---|

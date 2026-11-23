@@ -205,3 +205,15 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 |---|---|
 | D87 | `agents.json` lists the skills Steward renders for each agent, without enforcement: skills and plugins installed by other means are left alone and not checked. |
 | D88 | No vetting of third-party skills and plugins. Not chosen: evals for Steward's own skills, project-level skills, and a keep-or-remove pass over existing skills during the migration. D27 and D28 still apply: the full pstack install is retired at migration and the adapted set ships with Steward. |
+
+### artifact-delivery
+
+| # | Decision |
+|---|---|
+| D89 | Each published artifact has a record (who, when, why, checksum, source path) and an expiry date; a check lists expired artifacts for removal with the operator's approval. Expiring share links let someone without a gate account download one file until the link expires. Not chosen: a secret scan before publishing. |
+
+### device-testing
+
+| # | Decision |
+|---|---|
+| D90 | Files arriving through the phone inbox are logged and old ones are flagged for removal; a command saves screenshots or screen recordings from a test run into the project's artifacts. Not chosen: a phone-safety guard, and limiting the capability to the dev role. |
