@@ -1,0 +1,16 @@
+{
+  "id": "T-20261123-4qkr",
+  "title": "SSH reachable only over Tailscale (close port 22 to the internet)",
+  "scope": "project:steward",
+  "status": "open",
+  "added": "2026-11-23",
+  "added_by": "claude-code",
+  "remind": null,
+  "closed": null,
+  "notes": [
+    {
+      "date": "2026-11-23",
+      "text": "Saved for later in the access review (D56)"
+    }
+  ]
+}
