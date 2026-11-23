@@ -143,3 +143,12 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | D59 | New web apps are private by default: behind the login gate unless declared public with a reason. Coolify's automatic hostname is cleared before the first deploy, and a check flags any auto-generated hostname. |
 | D60 | Exposure upgrades: scheduled outside-in verification (private hosts must redirect to the login, also with a forged identity header; public hosts must answer with a valid certificate); expiring exposures flagged by `doctor` and the session line; a security-headers middleware on public routes (HSTS, frame protection, nosniff, referrer policy; opt-out per host with a reason); and path-level gating for public apps with private areas. |
 | D61 | A third class, tailnet-only: routes that answer only to Tailscale addresses, for admin panels such as Coolify. The classes are public, private (behind the login gate) and tailnet. |
+
+### resource-limits
+
+| # | Decision |
+|---|---|
+| D62 | Agent sessions and everything they start run in one systemd slice with a generous ceiling (for example 4 of 6 cores and 60% of memory, set per machine) and lower CPU and memory priority than production containers. This replaces the first machine's rule against capping operator sessions, from the migration onward. |
+| D63 | Heavy host jobs run through `steward run [--cpu N --mem SIZE] -- <command>`, a bounded scope with defaults; a guard points builds, installs and test suites started without it to `steward run`. |
+| D64 | Resource upgrades: pressure alerts in `doctor` (containers above 80% of their memory ceiling, out-of-memory kills naming the app, CPU pinned at its ceiling, heavy swap use); right-sizing from a light usage sampler with `steward limits suggest`, applied only with the operator's approval; and ceilings set at creation by Steward's platform commands, with the reconcile timer kept as a backstop. |
+| D65 | Not chosen: priority weights favouring production containers over agent work beyond the agent slice itself. |
