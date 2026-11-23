@@ -1,0 +1,7 @@
+{
+  "_note": "One registry for every agent tool, pinned and verified installs, an allowed host-package list (D79-D82).",
+  "name": "tools",
+  "summary": "A registry of every agent tool, with pinned and verified installs",
+  "requires": [],
+  "settings": ["host-packages"]
+}

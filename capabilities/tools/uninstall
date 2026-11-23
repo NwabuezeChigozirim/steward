@@ -1,0 +1,4 @@
+#!/usr/bin/env python3
+"""Uninstall tools. Leaves every tool, link and registry entry as it is. Usage: uninstall [--dry-run]"""
+import sys
+print(("Would leave" if "--dry-run" in sys.argv[1:] else "Left") + " every tool, link and registry entry as it is.")

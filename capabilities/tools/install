@@ -1,0 +1,16 @@
+#!/usr/bin/env python3
+"""Install tools: create the tool home and the registry folder. Changes nothing else. Usage: install [--dry-run]"""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import tools  # noqa: E402
+
+if "--dry-run" in sys.argv[1:]:
+    print(f"Would create {tools.tools_root()} (0755) and {tools.registry_dir()}")
+    sys.exit(0)
+tools.tools_root().mkdir(parents=True, exist_ok=True)
+os.chmod(tools.tools_root(), 0o755)
+tools.registry_dir().mkdir(parents=True, exist_ok=True)
+print(f"Installed tools: home {tools.tools_root()}, registry {tools.registry_dir()}. Register existing tools next.")

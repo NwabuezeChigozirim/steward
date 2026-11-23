@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+# @check    tools-registry
+# @summary  Every command on the shared PATH and every tool under /opt is registered
+#
+# Reads the tool registry (tools/*.json in the machine repository). Reports
+# invalid entries, entries whose files or links are missing, commands in
+# /usr/local/bin that no entry claims, and folders under /opt that no entry's
+# location covers.
+import sys
+from pathlib import Path
+
+from steward import tools
+from steward.checks import finding
+
+entries, problems = tools.load_all()
+failed = False
+for problem in problems:
+    failed = True
+    finding(problem.split(":")[0], problem, "Fix the entry; change the registry only with steward tool")
+for name, problem in tools.broken_entries(entries):
+    failed = True
+    finding(f"tool {name}", problem, f"Reinstall it, or remove the entry: steward tool remove {name}")
+for path in tools.unregistered_commands(entries):
+    failed = True
+    finding(str(path), "is on the shared PATH but not in the tool registry",
+            f"Register it: steward tool register <name> --version ... --source ... --update ... "
+            f"--purpose ... --command {path.name}={path.resolve()}")
+locations = [Path(e["location"]) for e in entries]
+opt = Path("/opt")
+for folder in sorted(opt.iterdir()) if opt.is_dir() else []:
+    if folder == tools.tools_root() or any(folder == l or folder in l.parents or l in folder.parents for l in locations):
+        continue
+    failed = True
+    finding(str(folder), "is a tool folder under /opt that no registry entry covers",
+            "Register the tool it holds with steward tool register")
+sys.exit(1 if failed else 0)

@@ -1,0 +1,275 @@
+#!/usr/bin/env python3
+# @command  tool
+# @summary  Install, register, list and remove agent tools, pinned and verified
+# @writes   yes
+# @risk     medium
+#
+# Usage: steward tool list [--json]
+#        steward tool info <name>
+#        steward tool add <name> --version V --url https://... --sha256 HEX --command NAME=PATH-IN-ARCHIVE...
+#                         --purpose "<why>" [--users all|root] [--dry-run]
+#        steward tool add <name> --apt PACKAGE --purpose "<why>" [--command NAME=/abs/path]... [--dry-run]
+#        steward tool add <name> --npm PACKAGE@EXACT-VERSION --purpose "<why>" [--dry-run]
+#        steward tool register <name> --version V --source "<where from>" --update "<how>" --purpose "<why>"
+#                              --command NAME=/abs/path... [--users all|root]
+#        steward tool remove <name> --operator-approved "<what they said>" [--dry-run]
+#        steward tool outdated
+#
+# A download is refused unless its SHA-256 matches; it is unpacked into
+# /opt/steward-tools/<name>/<version> and each command is linked into
+# /usr/local/bin. apt packages come from the system's signed repositories and
+# are added to the allowed host packages; npm packages need an exact version.
+# Never pipe a download into a shell: register what you install.
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+import zipfile
+from pathlib import Path
+
+from steward import EXIT_FAILED, EXIT_USAGE, events, paths, todos
+from steward import tools
+from steward.config import ConfigError
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward tool: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def commands_arg(values: list[str]) -> dict[str, str]:
+    result = {}
+    for value in values:
+        name, _, target = value.partition("=")
+        if not name or not target:
+            raise ConfigError(f"--command takes NAME=PATH, not '{value}'")
+        result[name] = target
+    return result
+
+
+def unpack(archive: Path, target: Path) -> None:
+    name = archive.name.lower()
+    if name.endswith((".tar.gz", ".tgz", ".tar.xz", ".tar.bz2", ".tar")):
+        with tarfile.open(archive) as bundle:
+            bundle.extractall(target, filter="data")
+    elif name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as bundle:
+            for member in bundle.namelist():
+                resolved = (target / member).resolve()
+                if not str(resolved).startswith(str(target.resolve())):
+                    raise ConfigError(f"archive member {member} would land outside the tool folder")
+            bundle.extractall(target)
+    else:
+        shutil.copy2(archive, target / archive.name)
+
+
+def base_entry(opts, kind: str, version: str, source: str, sha, location: str, commands: dict, update: str) -> dict:
+    return {"name": opts.name, "version": version, "source": source, "sha256": sha, "kind": kind,
+            "purpose": opts.purpose, "installed_by": todos.current_agent(), "installed": todos.today().isoformat(),
+            "update": update, "users": getattr(opts, "users", "all"), "location": location, "commands": commands}
+
+
+def link_commands(entry: dict) -> None:
+    tools.bin_dir().mkdir(parents=True, exist_ok=True)
+    for command, target in entry["commands"].items():
+        link = tools.bin_dir() / command
+        if not os.access(target, os.X_OK):
+            os.chmod(target, os.stat(target).st_mode | 0o755)
+        if link.is_symlink() or link.exists():
+            link.unlink()
+        os.symlink(target, link)
+
+
+def add(opts, entries: list[dict]) -> int:
+    if any(e["name"] == opts.name for e in entries):
+        raise ConfigError(f"{opts.name} is already registered; remove it first to change it")
+    claimed = tools.registered_targets(entries)
+    wanted = commands_arg(opts.command)
+    for command in wanted:
+        if command in claimed or (tools.bin_dir() / command).exists() or (tools.bin_dir() / command).is_symlink():
+            raise ConfigError(f"{tools.bin_dir() / command} already exists; pick another command name")
+    sources = [s for s in (opts.url, opts.apt, opts.npm) if s]
+    if len(sources) != 1:
+        raise ConfigError("give exactly one of --url, --apt or --npm")
+
+    if opts.apt:
+        if opts.dry_run:
+            print(f"Would apt-get install {opts.apt} from the signed repositories and add it to the allowed host packages")
+            return 0
+        subprocess.run(["apt-get", "install", "-y", opts.apt], check=True,
+                       env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
+        version = subprocess.run(["dpkg-query", "-W", "-f=${Version}", opts.apt], capture_output=True,
+                                 text=True).stdout.strip()
+        entry = base_entry(opts, "apt", version, f"apt:{opts.apt}", None, "/usr", wanted, "apt (unattended upgrades)")
+        allowed_path = paths.config_file("host-packages")
+        data = json.loads(allowed_path.read_text()) if allowed_path.exists() else {"allowed": []}
+        if opts.apt not in {a["name"] for a in data["allowed"]}:
+            data["allowed"].append({"name": opts.apt, "why": opts.purpose})
+            allowed_path.parent.mkdir(parents=True, exist_ok=True)
+            allowed_path.write_text(json.dumps(data, indent=2) + "\n")
+    elif opts.npm:
+        package, _, version = opts.npm.rpartition("@")
+        if not package or not version or not version[0].isdigit():
+            raise ConfigError("--npm needs an exact version: PACKAGE@1.2.3")
+        if opts.dry_run:
+            print(f"Would npm install -g {opts.npm} (registry integrity checked by npm)")
+            return 0
+        subprocess.run(["npm", "install", "-g", opts.npm], check=True)
+        root = subprocess.run(["npm", "root", "-g"], capture_output=True, text=True).stdout.strip()
+        manifest = json.loads((Path(root) / package / "package.json").read_text())
+        bins = manifest.get("bin") or {}
+        bins = {manifest["name"].split("/")[-1]: bins} if isinstance(bins, str) else bins
+        wanted = {name: str(tools.bin_dir() / name) for name in bins}
+        entry = base_entry(opts, "npm", version, f"npm:{package}", None, str(Path(root) / package), wanted,
+                           f"steward tool remove, then add {package}@<new version>")
+    else:
+        if not opts.url.startswith(("https://", "file://")):
+            raise ConfigError("downloads must use https://")
+        if not (opts.version and opts.sha256 and wanted):
+            raise ConfigError("a download needs --version, --sha256 and at least one --command")
+        location = tools.tools_root() / opts.name / opts.version
+        if opts.dry_run:
+            print(f"Would download {opts.url}, verify sha256 {opts.sha256}, unpack into {location} and link "
+                  + ", ".join(f"{tools.bin_dir() / c} -> {location / t}" for c, t in wanted.items()))
+            return 0
+        with tempfile.TemporaryDirectory() as scratch:
+            archive = Path(scratch) / opts.url.rstrip("/").split("/")[-1]
+            with urllib.request.urlopen(opts.url, timeout=120) as response, open(archive, "wb") as handle:
+                shutil.copyfileobj(response, handle)
+            actual = tools.sha256_file(archive)
+            if actual != opts.sha256.lower():
+                raise ConfigError(f"sha256 mismatch: expected {opts.sha256}, got {actual}; nothing was installed")
+            staging = location.with_name(location.name + ".partial")
+            if staging.exists():
+                shutil.rmtree(staging)
+            staging.mkdir(parents=True)
+            unpack(archive, staging)
+            commands = {c: str(location / t) for c, t in wanted.items()}
+            for c, t in wanted.items():
+                if not (staging / t).is_file():
+                    shutil.rmtree(staging)
+                    raise ConfigError(f"{t} (for {c}) is not in the download")
+            if location.exists():
+                shutil.rmtree(location)
+            os.replace(staging, location)
+        os.chmod(location.parent, 0o755 if opts.users == "all" else 0o750)
+        entry = base_entry(opts, "download", opts.version, opts.url, opts.sha256.lower(), str(location), commands,
+                           "steward tool add again with the new version, URL and sha256")
+    if entry["kind"] == "download":
+        link_commands(entry)
+    tools.save(entry)
+    events.record_anywhere("manual", entry["installed_by"], f"tool added: {opts.name} {entry['version']} ({entry['kind']})")
+    print(f"Added {opts.name} {entry['version']}: " + (", ".join(entry["commands"]) or "no commands linked"))
+    return 0
+
+
+def main(args: list[str]) -> int:
+    parser = Parser(prog="steward tool", add_help=False)
+    actions = parser.add_subparsers(dest="action", required=True, parser_class=Parser)
+    actions.add_parser("list", add_help=False).add_argument("--json", action="store_true")
+    actions.add_parser("info", add_help=False).add_argument("name")
+    actions.add_parser("outdated", add_help=False)
+    add_parser = actions.add_parser("add", add_help=False)
+    register = actions.add_parser("register", add_help=False)
+    for sub in (add_parser, register):
+        sub.add_argument("name")
+        sub.add_argument("--purpose", required=True)
+        sub.add_argument("--command", action="append", default=[])
+        sub.add_argument("--users", choices=("all", "root"), default="all")
+        sub.add_argument("--version")
+    add_parser.add_argument("--url")
+    add_parser.add_argument("--sha256")
+    add_parser.add_argument("--apt")
+    add_parser.add_argument("--npm")
+    add_parser.add_argument("--dry-run", action="store_true")
+    register.add_argument("--source", required=True)
+    register.add_argument("--update", required=True)
+    remove = actions.add_parser("remove", add_help=False)
+    remove.add_argument("name")
+    remove.add_argument("--operator-approved", required=True)
+    remove.add_argument("--dry-run", action="store_true")
+    opts = parser.parse_args(args)
+
+    try:
+        entries, problems = tools.load_all()
+        if problems and opts.action not in ("list", "outdated"):
+            raise ConfigError("the tool registry has invalid entries: " + "; ".join(problems))
+        if hasattr(opts, "name") and not tools.NAME.match(opts.name):
+            raise ConfigError("a tool name is lowercase letters, digits and . _ + -")
+        if opts.action == "list":
+            if opts.json:
+                print(json.dumps(entries, indent=2))
+            for entry in [] if opts.json else entries:
+                print(f"  {entry['name']:<20} {entry['version']:<14} {entry['kind']:<9} {', '.join(entry['commands']) or '-'}")
+            for problem in problems:
+                print(f"  ! {problem}", file=sys.stderr)
+            return 0
+        if opts.action == "info":
+            match = next((e for e in entries if e["name"] == opts.name), None)
+            if not match:
+                raise ConfigError(f"no tool named {opts.name}")
+            print(json.dumps(match, indent=2))
+            return 0
+        if opts.action == "outdated":
+            apt = subprocess.run(["apt", "list", "--upgradable"], capture_output=True, text=True).stdout.splitlines()
+            upgradable = [line.split("/")[0] for line in apt if "/" in line]
+            print(f"System packages with updates: {len(upgradable)}" + (f" ({', '.join(upgradable[:12])}...)" if upgradable else ""))
+            npm = subprocess.run(["npm", "outdated", "-g", "--json"], capture_output=True, text=True).stdout or "{}"
+            for package, info in json.loads(npm).items():
+                print(f"  npm {package}: {info.get('current')} -> {info.get('latest')}")
+            for entry in entries:
+                if entry["kind"] in ("download", "existing"):
+                    print(f"  {entry['name']} {entry['version']}: check {entry['source']} ({entry['update']})")
+            return 0
+        if opts.action == "add":
+            return add(opts, entries)
+        if opts.action == "register":
+            if any(e["name"] == opts.name for e in entries):
+                raise ConfigError(f"{opts.name} is already registered")
+            if not opts.version:
+                raise ConfigError("--version is required")
+            commands = commands_arg(opts.command)
+            for command, target in commands.items():
+                if not target.startswith("/") or not Path(target).exists():
+                    raise ConfigError(f"{target} (for {command}) must be an existing absolute path")
+            location = os.path.commonpath(list(commands.values())) if commands else opts.source
+            entry = base_entry(opts, "existing", opts.version, opts.source, None, location, commands, opts.update)
+            tools.save(entry)
+            print(f"Registered {opts.name} {opts.version} where it is.")
+            return 0
+        if opts.action == "remove":
+            entry = next((e for e in entries if e["name"] == opts.name), None)
+            if not entry:
+                raise ConfigError(f"no tool named {opts.name}")
+            plan = {"download": f"remove its links and {entry['location']}", "apt": f"apt-get remove {entry['source'][4:]}",
+                    "npm": f"npm uninstall -g {entry['source'][4:]}", "existing": "unregister it (files stay)"}[entry["kind"]]
+            if opts.dry_run:
+                print(f"Would {plan}")
+                return 0
+            if entry["kind"] == "download":
+                for command in entry["commands"]:
+                    (tools.bin_dir() / command).unlink(missing_ok=True)
+                shutil.rmtree(entry["location"], ignore_errors=True)
+            elif entry["kind"] == "apt":
+                subprocess.run(["apt-get", "remove", "-y", entry["source"][4:]], check=True,
+                               env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
+            elif entry["kind"] == "npm":
+                subprocess.run(["npm", "uninstall", "-g", entry["source"][4:]], check=True)
+            (tools.registry_dir() / f"{opts.name}.json").unlink()
+            events.record_anywhere("manual", todos.current_agent(),
+                                   f"tool removed: {opts.name}; operator approval: {opts.operator_approved}")
+            print(f"Removed {opts.name}: {plan}.")
+            return 0
+    except (ConfigError, OSError, subprocess.SubprocessError, tarfile.TarError, zipfile.BadZipFile) as error:
+        print(f"steward tool: {error}", file=sys.stderr)
+        return EXIT_FAILED
+    return EXIT_USAGE
+
+
+sys.exit(main(sys.argv[1:]))

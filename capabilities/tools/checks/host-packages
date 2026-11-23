@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+# @check    host-packages
+# @summary  Every manually installed system package is on the allowed list
+#
+# Compares apt's manually installed packages with config/host-packages.json.
+# Application runtimes belong in images; every host package is a deliberate
+# choice with a reason.
+import shutil
+import sys
+
+from steward import paths, tools
+from steward.checks import finding, skip
+from steward.config import ConfigError
+
+if not shutil.which("apt-mark"):
+    skip("apt-mark is not available")
+try:
+    allowed = tools.allowed_packages()
+except ConfigError as error:
+    finding(str(paths.config_file("host-packages")), str(error), "Fix the file")
+    sys.exit(1)
+extra = [p for p in tools.host_packages() if p not in allowed]
+for package in extra:
+    finding(f"package {package}", "is installed by hand but not on the allowed host packages list",
+            f"Add it to config/host-packages.json with a reason, or remove it with the operator's approval")
+sys.exit(1 if extra else 0)
