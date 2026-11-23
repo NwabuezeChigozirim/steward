@@ -152,3 +152,12 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | D63 | Heavy host jobs run through `steward run [--cpu N --mem SIZE] -- <command>`, a bounded scope with defaults; a guard points builds, installs and test suites started without it to `steward run`. |
 | D64 | Resource upgrades: pressure alerts in `doctor` (containers above 80% of their memory ceiling, out-of-memory kills naming the app, CPU pinned at its ceiling, heavy swap use); right-sizing from a light usage sampler with `steward limits suggest`, applied only with the operator's approval; and ceilings set at creation by Steward's platform commands, with the reconcile timer kept as a backstop. |
 | D65 | Not chosen: priority weights favouring production containers over agent work beyond the agent slice itself. |
+
+### workspaces
+
+| # | Decision |
+|---|---|
+| D66 | Every workspace has `.steward/project.json` (purpose, status active or archived, expected remote, backup policy). `steward new-project` creates the folder with Git, the operator's identity, a private GitHub remote, a `.gitignore`, a README and a project rules file pointing to Steward. `doctor` flags unregistered folders and active projects without Git, a remote, or pushed commits. |
+| D67 | Default ACLs on the workspace root keep files created by root editable by the workspace account; `steward fix-ownership <project>` repairs existing files and `doctor` reports drift. |
+| D68 | Workspace upgrades: stale-work alerts (uncommitted or unpushed work older than a set number of days, as a finding and a session-line reminder for that project); `steward project archive` (checksummed tarball in the backup directory, workspace removed only after the operator approves); and a disk report with `steward clean` for rebuildable caches, showing what would go first. |
+| D69 | Not chosen: a check for secret-looking files committed in workspace repositories. |
