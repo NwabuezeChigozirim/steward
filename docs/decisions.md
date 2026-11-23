@@ -133,6 +133,7 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | D54 | Access protections: an inventory of authorized keys and login-capable accounts with owner and purpose, checked by `doctor`; UFW's built-in rate limit on SSH; Docker-aware firewall rules in `DOCKER-USER` that follow `exposure.json` (tested on a fresh machine first, D32); and `steward firewall allow / deny` with automatic rollback, always asking the operator first. |
 | D55 | Also built now: fail2ban, and alerts on logins from new addresses. The alert needs a channel outside chat, which D39 deferred; the channel is chosen when this is built. |
 | D56 | Saved for later: SSH reachable only over Tailscale. |
+| D57a | Alerts (new SSH login sources, and later other urgent findings) go to the event log and the session line only; an outside channel is chosen later. |
 | D57 | Applied on the first machine on 2026-11-23, at the operator's request and outside the build: SSH password login turned off with a keys-only drop-in read before cloud-init's, using the safe-apply steps (backup, validation, automatic revert, tests with password refused and key login working, then confirmation). This is the reference procedure for the SSH profile. |
 
 ### exposure
