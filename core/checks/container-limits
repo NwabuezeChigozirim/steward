@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+# @check    container-limits
+# @summary  Every running container has a CPU ceiling and a memory ceiling
+#
+# Reads each running container's CPU (NanoCpus or CpuQuota) and memory limit
+# from Docker. A share or reservation is not a ceiling and does not count.
+import sys
+
+from steward import live
+from steward.checks import finding, skip
+
+try:
+    running = live.containers()
+except live.Unavailable as error:
+    skip(str(error))
+
+failed = False
+for container in running:
+    missing = [name for name, ok in (("CPU", container.has_cpu_ceiling),
+                                     ("memory", container.has_memory_ceiling)) if not ok]
+    if missing:
+        failed = True
+        finding(container.name, f"has no {' or '.join(missing)} ceiling",
+                "Set the limit in the workload platform's settings for this container, then on the running container")
+sys.exit(1 if failed else 0)

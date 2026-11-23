@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+# @check    home-layout
+# @summary  The administrator's home holds no loose files or folders
+#
+# Lists the top level of the administrator's home directory (hidden entries
+# are not checked). Anything not declared in config/layout.json is reported:
+# work belongs in a project workspace, backups in the backup directory,
+# secrets in the secrets directory, and scratch files in /var/tmp/steward.
+#
+# config/layout.json:
+#   {"home_allowed": [{"name": "notes", "why": "operator's own notes"}]}
+import sys
+
+from steward import paths
+from steward.checks import finding, skip
+from steward.config import ConfigError, read_optional, require_list_of_objects
+
+path = paths.config_file("layout")
+try:
+    settings = read_optional(path, {"home_allowed"})
+    allowed = {e["name"] for e in require_list_of_objects(path, settings, "home_allowed", {"name": str, "why": str})}
+except ConfigError as error:
+    finding(str(path), str(error), "Fix the file so it holds one valid JSON object with the documented shape")
+    sys.exit(1)
+
+home = paths.admin_home()
+try:
+    entries = sorted(p for p in home.iterdir() if not p.name.startswith("."))
+except OSError as error:
+    skip(f"cannot list {home}: {error.strerror}")
+
+failed = False
+for entry in entries:
+    if entry.name not in allowed:
+        failed = True
+        kind = "folder" if entry.is_dir() and not entry.is_symlink() else "link" if entry.is_symlink() else "file"
+        finding(str(entry), f"loose {kind} in the administrator's home",
+                f"Move it to its fixed place (workspace, backups, secrets or scratch), or declare it in {path}")
+for name in sorted(allowed - {e.name for e in entries}):
+    failed = True
+    finding(str(home / name), "is declared in home_allowed but does not exist", f"Remove it from {path}")
+sys.exit(1 if failed else 0)

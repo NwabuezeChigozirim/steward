@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 # @command  help
-# @summary  List every command on this machine, or show one command in detail
+# @summary  List every command and check on this machine, or show one in detail
 # @writes   no
 # @risk     low
 #
-# Usage: steward help [<command>] [--check] [--json]
+# Usage: steward help [<name>] [--check] [--json]
 #
-#   steward help             list commands, grouped by where they come from
-#   steward help <command>   show one command's summary, risk and usage
-#   steward help --check     exit 1 if any command has an invalid header, a duplicate
-#                            name, or still holds the template's placeholder description
+#   steward help             list commands and doctor checks, grouped by where they come from
+#   steward help <name>      show one command or check in detail
+#   steward help --check     exit 1 if any command or check has an invalid header, a
+#                            duplicate name, or still holds the template's placeholder text
 #   steward help --json      print the listing as JSON
 import json
 import sys
@@ -28,21 +28,28 @@ def main(args: list[str]) -> int:
         print(f"steward help: unknown option {unknown[0]}", file=sys.stderr)
         return EXIT_USAGE
 
-    found = cmds.discover(paths.command_roots())
-    by_name = cmds.index(found)
+    commands = cmds.discover(paths.command_roots())
+    checks = cmds.discover(paths.check_roots(), cmds.CHECK)
+    by_name = cmds.index(commands)
+    check_names = cmds.index(checks)
     duplicates = cmds.duplicate_problems(by_name)
+    duplicates.update({f"check {n}": p for n, p in cmds.duplicate_problems(check_names).items()})
+    found = commands + checks
 
     if words:
         name, rest = cmds.resolve(words, by_name)
+        if name is None and len(words) == 1 and words[0] in check_names:
+            name, rest, by_name = words[0], [], check_names
         if name is None or rest:
-            print(f"steward help: no command named '{' '.join(words)}'", file=sys.stderr)
+            print(f"steward help: no command or check named '{' '.join(words)}'", file=sys.stderr)
             return EXIT_USAGE
         command = by_name[name][0]
         if as_json:
             print(json.dumps(command.as_dict(), indent=2))
         else:
             sys.stdout.write(cmds.help_text(command))
-            for problem in command.problems + ([duplicates[name]] if name in duplicates else []):
+            duplicate_key = name if command.kind is cmds.COMMAND else f"check {name}"
+            for problem in command.problems + ([duplicates[duplicate_key]] if duplicate_key in duplicates else []):
                 print(f"  ! {problem}")
         return 0
 
@@ -52,13 +59,15 @@ def main(args: list[str]) -> int:
         print(json.dumps({"commands": [c.as_dict() for c in found], "duplicates": duplicates}, indent=2))
     else:
         width = max((len(c.name) for c in found), default=0)
-        source = None
+        heading = None
         for command in found:
-            if command.source != source:
-                source = command.source
-                print(f"\n{source}")
-            mark = "!" if not command.valid or command.name in duplicates else "~" if command.unfinished else " "
-            tag = "writes" if command.writes else "      "
+            is_check = command.kind is cmds.CHECK
+            if (command.kind.field, command.source) != heading:
+                heading = (command.kind.field, command.source)
+                print(f"\n{'doctor checks' if is_check else 'commands'} ({command.source})")
+            duplicate_key = f"check {command.name}" if is_check else command.name
+            mark = "!" if not command.valid or duplicate_key in duplicates else "~" if command.unfinished else " "
+            tag = "check " if is_check else "writes" if command.writes else "      "
             print(f" {mark} {command.name.ljust(width)}  {tag}  {command.summary}")
         print("\nsteward help <command> for details. Two-word forms work: 'steward new command' runs new-command.")
         if broken or duplicates or unfinished:

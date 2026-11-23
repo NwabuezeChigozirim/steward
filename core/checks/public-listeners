@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+# @check    public-listeners
+# @summary  Only ports declared public listen on non-loopback addresses
+#
+# Compares every TCP and UDP listener that is not on a loopback address, and
+# every Docker port published on a non-loopback address, with the ports
+# declared in config/exposure.json. Also reports declared ports that nothing
+# listens on, so stale declarations are pruned.
+#
+# config/exposure.json:
+#   {"public": [{"proto": "tcp", "port": 443, "why": "HTTPS for the web entry point"}]}
+import sys
+
+from steward import live, paths
+from steward.checks import finding, skip
+from steward.config import ConfigError, read_optional, require_list_of_objects
+
+path = paths.config_file("exposure")
+try:
+    settings = read_optional(path, {"public"})
+    declared = require_list_of_objects(path, settings, "public", {"proto": str, "port": int, "why": str})
+except ConfigError as error:
+    finding(str(path), str(error), "Fix the file so it holds one valid JSON object with the documented shape")
+    sys.exit(1)
+public = {(d["proto"], d["port"]) for d in declared}
+
+try:
+    sockets = live.listeners()
+except live.Unavailable as error:
+    skip(str(error))
+
+exposed: dict[tuple[str, int], set[str]] = {}
+for listener in sockets:
+    if listener.scope != "loopback":
+        label = f"{listener.address} ({', '.join(listener.processes) or 'process unknown'})"
+        exposed.setdefault((listener.proto, listener.port), set()).add(label)
+
+try:
+    for container in live.containers():
+        for host_ip, host_port, container_port in container.published:
+            if host_port.isdigit() and host_ip not in ("127.0.0.1", "::1"):
+                proto = container_port.rsplit("/", 1)[-1]
+                exposed.setdefault((proto, int(host_port)), set()).add(f"{host_ip} (container {container.name})")
+except live.Unavailable:
+    pass
+
+failed = False
+for (proto, port), where in sorted(exposed.items(), key=lambda item: (item[0][1], item[0][0])):
+    if (proto, port) not in public:
+        failed = True
+        finding(f"{proto} {port}", f"listens on {', '.join(sorted(where))} but is not declared public",
+                f"Bind it to 127.0.0.1, or declare it in {path} under public with a reason")
+for proto, port in sorted(public - set(exposed), key=lambda item: (item[1], item[0])):
+    failed = True
+    finding(f"{proto} {port}", "is declared public but nothing listens on it",
+            f"Remove the declaration from {path}")
+sys.exit(1 if failed else 0)

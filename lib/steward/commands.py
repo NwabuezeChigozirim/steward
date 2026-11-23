@@ -7,17 +7,28 @@ NAME_PATTERN = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 MAX_NAME_LENGTH = 40
 MAX_SUMMARY_LENGTH = 80
 RISK_LEVELS = ("low", "medium", "high", "critical")
-REQUIRED_FIELDS = ("command", "summary", "writes", "risk")
-OPTIONAL_FIELDS = ("needs",)
 HEADER_SCAN_LINES = 60
 TEMPLATE_MARKER = "Replace this paragraph:"
 
 
+@dataclass(frozen=True)
+class Kind:
+    field: str
+    required: tuple[str, ...]
+    optional: tuple[str, ...]
+    needs_usage: bool
+
+
+COMMAND = Kind("command", ("command", "summary", "writes", "risk"), ("needs",), needs_usage=True)
+CHECK = Kind("check", ("check", "summary"), ("needs",), needs_usage=False)
+
+
 @dataclass
-class Command:
+class Entry:
     name: str
     path: Path
     source: str
+    kind: Kind = COMMAND
     summary: str = ""
     writes: bool = False
     risk: str = ""
@@ -31,11 +42,10 @@ class Command:
         return not self.problems
 
     def as_dict(self) -> dict:
-        return {
+        data = {
+            "kind": self.kind.field,
             "name": self.name,
             "summary": self.summary,
-            "writes": self.writes,
-            "risk": self.risk,
             "needs": self.needs,
             "source": self.source,
             "path": str(self.path),
@@ -43,6 +53,9 @@ class Command:
             "problems": self.problems,
             "unfinished": self.unfinished,
         }
+        if self.kind is COMMAND:
+            data.update(writes=self.writes, risk=self.risk)
+        return data
 
 
 def name_problems(name: str) -> list[str]:
@@ -66,7 +79,7 @@ def summary_problems(summary: str) -> list[str]:
     return problems
 
 
-def parse_header(lines: list[str]) -> tuple[dict[str, str], list[str], list[str]]:
+def parse_header(lines: list[str], kind: Kind) -> tuple[dict[str, str], list[str], list[str]]:
     fields: dict[str, str] = {}
     description: list[str] = []
     problems: list[str] = []
@@ -82,7 +95,7 @@ def parse_header(lines: list[str]) -> tuple[dict[str, str], list[str], list[str]
             key, _, value = body[1:].partition(" ")
             if description:
                 problems.append(f"@{key} must come before the description")
-            elif key not in REQUIRED_FIELDS + OPTIONAL_FIELDS:
+            elif key not in kind.required + kind.optional:
                 problems.append(f"unknown header field @{key}")
             elif key in fields:
                 problems.append(f"@{key} appears twice")
@@ -100,51 +113,53 @@ def parse_header(lines: list[str]) -> tuple[dict[str, str], list[str], list[str]
     return fields, description, problems
 
 
-def load(path: Path, source: str) -> Command:
-    command = Command(name=path.name, path=path, source=source)
+def load(path: Path, source: str, kind: Kind = COMMAND) -> Entry:
+    entry = Entry(name=path.name, path=path, source=source, kind=kind)
     if "." in path.name:
-        command.problems.append("command files have no extension")
-    command.problems += name_problems(path.name)
+        entry.problems.append(f"{kind.field} files have no extension")
+    entry.problems += name_problems(path.name)
     if not os.access(path, os.X_OK):
-        command.problems.append("file is not executable")
+        entry.problems.append("file is not executable")
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeDecodeError) as error:
-        command.problems.append(f"cannot read file: {error}")
-        return command
+        entry.problems.append(f"cannot read file: {error}")
+        return entry
 
-    fields, description, problems = parse_header(lines)
-    command.problems += problems
-    command.description = description
-    for key in REQUIRED_FIELDS:
+    fields, description, problems = parse_header(lines, kind)
+    entry.problems += problems
+    entry.description = description
+    for key in kind.required:
         if key not in fields:
-            command.problems.append(f"missing @{key}")
+            entry.problems.append(f"missing @{key}")
 
-    if "command" in fields and fields["command"] != path.name:
-        command.problems.append(f"@command is '{fields['command']}' but the file is named '{path.name}'")
+    if kind.field in fields and fields[kind.field] != path.name:
+        entry.problems.append(f"@{kind.field} is '{fields[kind.field]}' but the file is named '{path.name}'")
     if "summary" in fields:
-        command.summary = fields["summary"]
-        command.problems += summary_problems(command.summary)
+        entry.summary = fields["summary"]
+        entry.problems += summary_problems(entry.summary)
     if "writes" in fields:
         if fields["writes"] not in ("yes", "no"):
-            command.problems.append("@writes must be yes or no")
-        command.writes = fields["writes"] == "yes"
+            entry.problems.append("@writes must be yes or no")
+        entry.writes = fields["writes"] == "yes"
     if "risk" in fields:
-        command.risk = fields["risk"]
-        if command.risk not in RISK_LEVELS:
-            command.problems.append(f"@risk must be one of: {', '.join(RISK_LEVELS)}")
+        entry.risk = fields["risk"]
+        if entry.risk not in RISK_LEVELS:
+            entry.problems.append(f"@risk must be one of: {', '.join(RISK_LEVELS)}")
     if "needs" in fields:
-        command.needs = fields["needs"].split()
-        for need in command.needs:
+        entry.needs = fields["needs"].split()
+        for need in entry.needs:
             if name_problems(need):
-                command.problems.append(f"@needs entry '{need}' is not a valid capability name")
-    command.unfinished = any(line.startswith(TEMPLATE_MARKER) for line in description)
-    if not any(line.startswith("Usage:") for line in description):
-        command.problems.append("description must contain a line starting with 'Usage:'")
-    return command
+                entry.problems.append(f"@needs entry '{need}' is not a valid capability name")
+    entry.unfinished = any(line.startswith(TEMPLATE_MARKER) for line in description)
+    if kind.needs_usage and not any(line.startswith("Usage:") for line in description):
+        entry.problems.append("description must contain a line starting with 'Usage:'")
+    if not kind.needs_usage and not description:
+        entry.problems.append("description must say what is checked")
+    return entry
 
 
-def discover(roots: list[tuple[str, Path]]) -> list[Command]:
+def discover(roots: list[tuple[str, Path]], kind: Kind = COMMAND) -> list[Entry]:
     found = []
     for source, directory in roots:
         if not directory.is_dir():
@@ -153,30 +168,30 @@ def discover(roots: list[tuple[str, Path]]) -> list[Command]:
             if path.name.startswith(".") or path.name == "__pycache__":
                 continue
             if not path.is_file():
-                broken = Command(name=path.name, path=path, source=source)
-                broken.problems.append("only files belong in a commands directory")
+                broken = Entry(name=path.name, path=path, source=source, kind=kind)
+                broken.problems.append(f"only files belong in a {kind.field}s directory")
                 found.append(broken)
                 continue
-            found.append(load(path, source))
+            found.append(load(path, source, kind))
     return found
 
 
-def index(commands: list[Command]) -> dict[str, list[Command]]:
-    by_name: dict[str, list[Command]] = {}
-    for command in commands:
-        by_name.setdefault(command.name, []).append(command)
+def index(entries: list[Entry]) -> dict[str, list[Entry]]:
+    by_name: dict[str, list[Entry]] = {}
+    for entry in entries:
+        by_name.setdefault(entry.name, []).append(entry)
     return by_name
 
 
-def duplicate_problems(by_name: dict[str, list[Command]]) -> dict[str, str]:
+def duplicate_problems(by_name: dict[str, list[Entry]]) -> dict[str, str]:
     return {
-        name: "defined more than once: " + ", ".join(str(c.path) for c in found)
+        name: "defined more than once: " + ", ".join(str(e.path) for e in found)
         for name, found in by_name.items()
         if len(found) > 1
     }
 
 
-def resolve(words: list[str], by_name: dict[str, list[Command]]) -> tuple[str | None, list[str]]:
+def resolve(words: list[str], by_name: dict[str, list[Entry]]) -> tuple[str | None, list[str]]:
     if len(words) >= 2 and f"{words[0]}-{words[1]}" in by_name:
         return f"{words[0]}-{words[1]}", words[2:]
     if words and words[0] in by_name:
@@ -184,10 +199,13 @@ def resolve(words: list[str], by_name: dict[str, list[Command]]) -> tuple[str | 
     return None, words
 
 
-def help_text(command: Command) -> str:
-    flags = [f"risk {command.risk}", "writes" if command.writes else "read-only"]
-    if command.needs:
-        flags.append("needs " + " ".join(command.needs))
-    lines = [f"{command.name}: {command.summary}", f"({', '.join(flags)}; {command.source})", ""]
-    lines += command.description
+def help_text(entry: Entry) -> str:
+    if entry.kind is COMMAND:
+        flags = [f"risk {entry.risk}", "writes" if entry.writes else "read-only"]
+    else:
+        flags = ["doctor check"]
+    if entry.needs:
+        flags.append("needs " + " ".join(entry.needs))
+    lines = [f"{entry.name}: {entry.summary}", f"({', '.join(flags)}; {entry.source})", ""]
+    lines += entry.description
     return "\n".join(lines).rstrip() + "\n"

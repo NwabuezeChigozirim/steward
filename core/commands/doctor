@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+# @command  doctor
+# @summary  Check the live machine against Steward's rules and report what is wrong
+# @writes   no
+# @risk     low
+#
+# Usage: steward doctor [<check>...] [--json]
+#
+# Runs every doctor check (machine rules, capabilities, core), or only the
+# named ones. Each problem is printed with the way to fix it. Changes nothing.
+#
+# Exit 0 when every check passed or was skipped; exit 1 when a check found a
+# problem or is itself broken. Some checks need root and are skipped without it.
+import json
+import sys
+
+from steward import EXIT_FAILED, EXIT_USAGE, live
+from steward import checks as protocol
+from steward import commands as cmds
+from steward import paths
+
+LABELS = {"pass": "PASS", "fail": "FAIL", "skip": "SKIP", "error": "BROKEN"}
+
+
+def main(args: list[str]) -> int:
+    as_json = "--json" in args
+    names = [a for a in args if a != "--json"]
+    if any(n.startswith("-") for n in names):
+        print(f"steward doctor: unknown option {next(n for n in names if n.startswith('-'))}", file=sys.stderr)
+        return EXIT_USAGE
+
+    entries = cmds.discover(paths.check_roots(), cmds.CHECK)
+    by_name = cmds.index(entries)
+    unknown = [n for n in names if n not in by_name]
+    if unknown:
+        print(f"steward doctor: no check named {', '.join(unknown)}. Run: steward help", file=sys.stderr)
+        return EXIT_USAGE
+    selected = [by_name[n][0] for n in names] if names else entries
+
+    duplicates = cmds.duplicate_problems(by_name)
+    results = []
+    for entry in selected:
+        if entry.name in duplicates:
+            results.append(protocol.Result(entry.name, entry.summary, "error", detail=duplicates[entry.name]))
+        else:
+            results.append(protocol.run(entry))
+
+    counts = {status: sum(r.status == status for r in results) for status in LABELS}
+    if as_json:
+        print(json.dumps({"root": live.is_root(), "counts": counts,
+                          "results": [r.as_dict() for r in results]}, indent=2))
+    else:
+        if not live.is_root():
+            print("Not running as root: checks that need root are skipped.\n")
+        width = max((len(r.name) for r in results), default=0)
+        for result in results:
+            print(f"{LABELS[result.status]:<6} {result.name.ljust(width)}  {result.summary}")
+            if result.detail:
+                print(f"       {' ' * width}  {result.detail}")
+            for item in result.findings:
+                print(f"       ! {item['subject']}: {item['problem']}")
+                print(f"         fix: {item['fix']}")
+        print(f"\n{counts['pass']} passed, {counts['fail']} found problems, {counts['skip']} skipped, "
+              f"{counts['error']} broken")
+    return EXIT_FAILED if counts["fail"] or counts["error"] else 0
+
+
+sys.exit(main(sys.argv[1:]))

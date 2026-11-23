@@ -18,6 +18,13 @@ VALID_HEADER = """#!/usr/bin/env bash
 echo "ran {name} $*"
 """
 
+CHECK_HEADER = """#!/usr/bin/env bash
+# @check    {name}
+# @summary  Check something for the tests
+#
+# A test check.
+"""
+
 
 class Machine:
     """A temporary machine repository with its own commands directory."""
@@ -28,6 +35,24 @@ class Machine:
         self.etc.mkdir()
         self.commands = self.etc / "commands"
         self.commands.mkdir()
+        self.checks = self.etc / "rules" / "checks"
+        self.home = Path(self._dir.name) / "home"
+        self.home.mkdir()
+        self.state = Path(self._dir.name) / "state"
+        self.backups = Path(self._dir.name) / "backups"
+
+    def add_check(self, name: str, body: str) -> Path:
+        self.checks.mkdir(parents=True, exist_ok=True)
+        path = self.checks / name
+        path.write_text(CHECK_HEADER.format(name=name) + body, encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def config(self, name: str, text: str) -> Path:
+        path = self.etc / "config" / f"{name}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
 
     def add(self, name: str, content: str | None = None, executable: bool = True) -> Path:
         path = self.commands / name
@@ -36,7 +61,8 @@ class Machine:
         return path
 
     def run(self, *args: str) -> subprocess.CompletedProcess:
-        env = dict(os.environ, STEWARD_ETC=str(self.etc))
+        env = dict(os.environ, STEWARD_ETC=str(self.etc), STEWARD_ADMIN_HOME=str(self.home),
+                   STEWARD_STATE=str(self.state), STEWARD_BACKUPS=str(self.backups))
         env.pop("STEWARD_HOME", None)
         return subprocess.run([str(STEWARD), *args], capture_output=True, text=True, env=env, timeout=30)
 

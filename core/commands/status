@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+# @command  status
+# @summary  Show live facts about this machine, read from the machine itself
+# @writes   no
+# @risk     low
+#
+# Usage: steward status [--json]
+#
+# Host, memory, disk, listening ports and their scope, running containers
+# with their CPU and memory ceilings, systemd timers, and Steward itself.
+# Nothing is read from documents, and no secret values are read: container
+# details come from a fixed list of fields that excludes the environment.
+# Some facts need root; without it they are reported as unavailable.
+import json
+import sys
+from datetime import datetime, timezone
+
+from steward import EXIT_USAGE, VERSION, live, paths
+from steward import commands as cmds
+
+
+def gib(value: int) -> str:
+    return f"{value / 2**30:.1f} GiB"
+
+
+def collect(reader):
+    try:
+        return reader(), None
+    except live.Unavailable as error:
+        return None, str(error)
+
+
+def when(microseconds) -> str:
+    if not microseconds:
+        return "-"
+    return datetime.fromtimestamp(microseconds / 1e6, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def main(args: list[str]) -> int:
+    if any(a != "--json" for a in args):
+        print(f"steward status: unknown argument {next(a for a in args if a != '--json')}", file=sys.stderr)
+        return EXIT_USAGE
+
+    host = live.host()
+    sockets, sockets_error = collect(live.listeners)
+    running, containers_error = collect(live.containers)
+    scheduled, timers_error = collect(live.timers)
+    steward_info = {
+        "version": VERSION,
+        "framework": str(paths.framework_root()),
+        "machine_repository": str(paths.machine_root()) if paths.machine_root().is_dir() else None,
+        "commands": len(cmds.discover(paths.command_roots())),
+        "checks": len(cmds.discover(paths.check_roots(), cmds.CHECK)),
+    }
+
+    if "--json" in args:
+        print(json.dumps({
+            "root": live.is_root(),
+            "host": host,
+            "listeners": None if sockets is None else [
+                {"proto": l.proto, "address": l.address, "port": l.port, "scope": l.scope,
+                 "processes": l.processes} for l in sockets],
+            "containers": None if running is None else [
+                {"name": c.name, "image": c.image, "state": c.state, "nano_cpus": c.nano_cpus,
+                 "cpu_quota": c.cpu_quota, "memory": c.memory, "published": c.published} for c in running],
+            "timers": scheduled,
+            "unavailable": {k: v for k, v in (("listeners", sockets_error), ("containers", containers_error),
+                                              ("timers", timers_error)) if v},
+            "steward": steward_info,
+        }, indent=2))
+        return 0
+
+    if not live.is_root():
+        print("Not running as root: some facts are unavailable.\n")
+    days, rest = divmod(host["uptime_seconds"], 86400)
+    print(f"Host       {host['hostname']}  {host['os']}  kernel {host['kernel']}  up {days}d {rest // 3600}h")
+    print(f"CPU        {host['cpus']} cores, load {' '.join(map(str, host['load']))}")
+    print(f"Memory     {gib(host['memory_available'])} free of {gib(host['memory_total'])}; "
+          f"swap {gib(host['swap_free'])} free of {gib(host['swap_total'])}")
+    print(f"Disk /     {gib(host['disk_free'])} free of {gib(host['disk_total'])}")
+
+    print("\nListening (not loopback)")
+    if sockets is None:
+        print(f"  unavailable: {sockets_error}")
+    else:
+        for l in (l for l in sockets if l.scope != "loopback"):
+            print(f"  {l.proto} {l.port:<6} {l.address:<16} {', '.join(l.processes) or '-'}")
+        print(f"  ({sum(l.scope == 'loopback' for l in sockets)} more on loopback only)")
+
+    print("\nContainers")
+    if running is None:
+        print(f"  unavailable: {containers_error}")
+    else:
+        width = max((len(c.name) for c in running), default=0)
+        for c in running:
+            cpu = f"{c.nano_cpus / 1e9:g} CPU" if c.nano_cpus else "quota" if c.cpu_quota > 0 else "NO CPU LIMIT"
+            memory = gib(c.memory) if c.memory else "NO MEMORY LIMIT"
+            ports = ", ".join(f"{ip}:{hp}->{cp}" for ip, hp, cp in c.published) or "-"
+            print(f"  {c.name.ljust(width)}  {c.state:<8} {cpu:<12} {memory:<16} {ports}")
+        print(f"  ({len(running)} running)")
+
+    print("\nTimers")
+    if scheduled is None:
+        print(f"  unavailable: {timers_error}")
+    else:
+        for t in scheduled:
+            print(f"  {t['unit']:<40} next {when(t['next_us'])}  last {when(t['last_us'])}")
+
+    print(f"\nSteward    {steward_info['version']} at {steward_info['framework']}; "
+          f"{steward_info['commands']} commands, {steward_info['checks']} checks; "
+          f"machine repository {steward_info['machine_repository'] or 'not set up'}")
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

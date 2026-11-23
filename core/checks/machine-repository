@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+# @check    machine-repository
+# @summary  The machine repository exists, is clean, and every settings file is valid
+#
+# The machine repository (default /etc/steward) must be a Git working tree.
+# Every .json file in it must hold one JSON object with no duplicate keys,
+# and a "_note", if present, must be text. Uncommitted changes older than a
+# day are reported: a change is not finished until it is committed and pushed.
+import subprocess
+import sys
+import time
+
+from steward import paths
+from steward.checks import finding
+from steward.config import ConfigError, read_object
+
+STALE_SECONDS = 24 * 3600
+root = paths.machine_root()
+
+if not root.is_dir():
+    finding(str(root), "the machine repository does not exist",
+            f"Create it at {root} from templates/machine (see docs/design.md, section 5)")
+    sys.exit(1)
+
+failed = False
+if not (root / ".git").exists():
+    failed = True
+    finding(str(root), "is not a Git working tree", f"Run git init in {root}, commit, and add a private remote")
+else:
+    status = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "-z"],
+                            capture_output=True, text=True, timeout=30)
+    if status.returncode != 0:
+        failed = True
+        finding(str(root), "git status failed: " + (status.stderr.strip() or "no reason given"),
+                "Repair the repository so git status succeeds")
+    else:
+        now = time.time()
+        for record in filter(None, status.stdout.split("\0")):
+            changed = root / record[3:]
+            try:
+                age = now - changed.stat().st_mtime
+            except OSError:
+                continue
+            if age > STALE_SECONDS:
+                failed = True
+                finding(str(changed), f"uncommitted for {int(age // 3600)} hours",
+                        "Commit and push it, or restore it if it was not meant to change")
+
+for path in sorted(root.rglob("*.json")):
+    if ".git" in path.relative_to(root).parts:
+        continue
+    try:
+        read_object(path)
+    except ConfigError as error:
+        failed = True
+        finding(str(path), str(error), "Fix the file so it holds one valid JSON object")
+
+sys.exit(1 if failed else 0)

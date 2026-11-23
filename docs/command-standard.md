@@ -70,3 +70,19 @@ An invalid command does not run. `steward help --check` lists every problem.
 `steward <name> [args]` runs a command. A two-word form also works: `steward new command` runs `new-command`. When both `tool` and `tool-add` exist, `steward tool add` runs `tool-add`.
 
 Commands receive `STEWARD_HOME` (framework), `STEWARD_ETC` (machine repository), `STEWARD_COMMAND` (their own name), and a `PYTHONPATH` that lets Python commands `import steward`.
+
+## Doctor checks
+
+A doctor check is also one executable file with a header, in `core/checks/`, `capabilities/<name>/checks/` or the machine repository's `rules/checks/`. Its header has `@check` (equal to the file name), `@summary`, an optional `@needs`, and a description of what is checked. It has no `@writes` or `@risk`: a check never changes anything.
+
+A check talks to `steward doctor` in one strict way:
+
+| Situation | Exit | Output |
+|---|---|---|
+| Everything is fine | 0 | nothing |
+| Problems found | 1 | one JSON object per line on stdout: `{"subject": "...", "problem": "...", "fix": "..."}`, all three as non-empty text and no other keys |
+| Cannot run here (tool missing, root needed) | 3 | the reason on stderr |
+
+Anything else marks the check as broken, and `steward doctor` fails: output on a pass, exit 1 with no finding, a line that is not JSON, a finding with missing or extra keys, any other exit code, or more than 60 seconds. Every finding names the fix, so the agent reading it knows the right way without asking. Python checks use `finding()` and `skip()` from `steward.checks`.
+
+Checks read settings from the machine repository's `config/<name>.json`. Settings files are read strictly: one JSON object, no duplicate keys, no unknown keys, and an optional `"_note"` text.

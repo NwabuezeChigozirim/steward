@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+# @check    headers-valid
+# @summary  Every command and check has a valid header and a unique name
+#
+# The same validation steward help --check performs, as a doctor check:
+# invalid headers, duplicate names and unfinished commands.
+import sys
+
+from steward import commands as cmds
+from steward import paths
+from steward.checks import finding
+
+failed = False
+for kind, roots in ((cmds.COMMAND, paths.command_roots()), (cmds.CHECK, paths.check_roots())):
+    entries = cmds.discover(roots, kind)
+    for entry in entries:
+        for problem in entry.problems:
+            failed = True
+            finding(str(entry.path), problem, "Fix the header; docs/command-standard.md has the rules")
+        if entry.unfinished:
+            failed = True
+            finding(str(entry.path), "still holds the template's placeholder description",
+                    "Write the command and replace the placeholder paragraph")
+    for name, problem in cmds.duplicate_problems(cmds.index(entries)).items():
+        failed = True
+        finding(f"{kind.field} {name}", problem, "Rename or remove one of them")
+sys.exit(1 if failed else 0)
