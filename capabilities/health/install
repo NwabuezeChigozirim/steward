@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Install health: a bounded timer running doctor --record every 3 hours, a daily timer for the safe fixes, and the
+one-shot post-reboot verification service (enabled only when a reboot is scheduled). Usage: install [--dry-run]"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import health, paths  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
+STEWARD = paths.framework_root() / "bin" / "steward"
+
+
+def service(what: str, command: str, extra: str = "") -> str:
+    return (f"[Unit]\nDescription=Steward: {what}\n{extra}\n[Service]\nType=oneshot\nExecStart={STEWARD} {command}\n"
+            "CPUQuota=50%\nMemoryMax=512M\n")
+
+
+def timer(what: str, schedule: str) -> str:
+    return f"[Unit]\nDescription=Steward: {what}\n\n[Timer]\n{schedule}\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"
+
+
+FILES = {
+    UNITS / "steward-doctor.service": service("run doctor and record the result", "doctor --record"),
+    UNITS / "steward-doctor.timer": timer("run doctor every 3 hours", "OnBootSec=10min\nOnUnitActiveSec=3h"),
+    UNITS / "steward-health-fix.service": service("safe automatic fixes", "health fix"),
+    UNITS / "steward-health-fix.timer": timer("safe automatic fixes daily", "OnCalendar=*-*-* 04:17"),
+    UNITS / "steward-reboot-verify.service": (
+        "[Unit]\nDescription=Steward: verify the machine after a reboot\nAfter=network-online.target docker.service\n"
+        f"Wants=network-online.target\n\n[Service]\nType=oneshot\nExecStart={STEWARD} reboot --verify\n"
+        "CPUQuota=50%\nMemoryMax=256M\n\n[Install]\nWantedBy=multi-user.target\n"),
+}
+
+try:
+    health.settings()
+except ConfigError as error:
+    print(f"health: {error}", file=sys.stderr)
+    sys.exit(3)
+if "--dry-run" in sys.argv[1:]:
+    for path in FILES:
+        print(f"Would write {path}")
+    print("Would enable steward-doctor.timer and steward-health-fix.timer")
+    sys.exit(0)
+for path, content in FILES.items():
+    path.write_text(content, encoding="utf-8")
+subprocess.run(["systemctl", "daemon-reload"], check=True)
+subprocess.run(["systemctl", "enable", "--now", "steward-doctor.timer", "steward-health-fix.timer"], check=True)
+print("Installed health: doctor every 3 hours, safe fixes daily, post-reboot verification ready.")

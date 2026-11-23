@@ -1,0 +1,7 @@
+{
+  "_note": "Disk forecast, services, certificates, time, journal, patches; scheduled doctor; verified reboots; safe fixes (D83-D86).",
+  "name": "health",
+  "summary": "Machine health checks, a scheduled doctor, verified reboots and safe automatic fixes",
+  "requires": [],
+  "settings": ["health"]
+}

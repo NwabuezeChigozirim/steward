@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+# @check    health-system
+# @summary  The clock is synchronised, the journal is capped, and patches are active
+#
+# The system clock is synchronised; the journal stays under journal_max_mb;
+# no security updates are waiting; a required reboot has not waited longer than
+# reboot_days (installed fixes are inactive until then).
+import sys
+
+from steward import health, paths
+from steward.checks import finding
+from steward.config import ConfigError
+
+try:
+    config = health.settings()
+except ConfigError as error:
+    finding(str(paths.config_file("health")), str(error), "Fix the file")
+    sys.exit(1)
+failed = False
+if not health.time_synchronised():
+    failed = True
+    finding("clock", "is not synchronised", "Check systemd-timesyncd: timedatectl timesync-status")
+size = health.journal_mb()
+if size > config["journal_max_mb"]:
+    failed = True
+    finding("journal", f"uses {size} MB, above {config['journal_max_mb']} MB", "Run: steward health fix")
+updates = health.security_updates()
+if updates:
+    failed = True
+    finding("security updates", f"{len(updates)} are waiting ({', '.join(updates[:5])})",
+            "Unattended upgrades should install them; check: systemctl status unattended-upgrades")
+days = health.reboot_pending_days()
+if days is not None and days > config["reboot_days"]:
+    failed = True
+    finding("reboot", f"has been required for {days:.0f} days; installed fixes are not active",
+            "Ask the operator for a time, then: steward reboot --at HH:MM --operator-approved \"...\"")
+sys.exit(1 if failed else 0)

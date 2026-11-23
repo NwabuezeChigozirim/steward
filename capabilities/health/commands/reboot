@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+# @command  reboot
+# @summary  Reboot at a chosen time, with checks before and verification after
+# @writes   yes
+# @risk     critical
+#
+# Usage: steward reboot --at HH:MM --operator-approved "<what they said>" [--dry-run]
+#        steward reboot --now --operator-approved "<what they said>" [--dry-run]
+#        steward reboot --cancel
+#        steward reboot --status
+#        steward reboot --verify          (run by steward-reboot-verify.service after boot)
+#
+# Before: records which containers run and how each declared host answers.
+# Then schedules the reboot. After boot, a one-shot service waits up to five
+# minutes and compares: containers that did not come back and hosts that answer
+# differently are reported in the event log, steward reboot --status and the
+# session line. A reboot interrupts every site: only at a time the operator chose.
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from steward import EXIT_FAILED, EXIT_USAGE, events, health, todos
+
+VERIFY_UNIT = "steward-reboot-verify.service"
+
+
+def running_containers() -> list[str]:
+    output = subprocess.run(["docker", "ps", "--format", "{{.Names}}"], capture_output=True, text=True, timeout=30)
+    return sorted(output.stdout.split())
+
+
+def host_answers() -> dict[str, int | None]:
+    try:
+        from steward import exposure
+        hosts = exposure.load()["hosts"]
+    except Exception:
+        return {}
+    return {h["host"]: exposure.probe(f"https://{h['host']}/")[0] for h in hosts}
+
+
+def snapshot() -> dict:
+    return {"time": time.time(), "containers": running_containers(), "hosts": host_answers()}
+
+
+def compare(before: dict, after: dict) -> list[str]:
+    problems = [f"container {name} is not running" for name in before["containers"] if name not in after["containers"]]
+    for host, status in before["hosts"].items():
+        now = after["hosts"].get(host)
+        if (status is None) != (now is None) or (status and now and status // 100 != now // 100):
+            problems.append(f"{host} answered {status} before and {now} after")
+    return problems
+
+
+def main(args: list[str]) -> int:
+    state = health.state_dir()
+    before_file, after_file = state / "pre-reboot.json", state / "post-reboot.json"
+    if args == ["--status"]:
+        scheduled = Path("/run/systemd/shutdown/scheduled")
+        print("A reboot is scheduled." if scheduled.exists() else "No reboot is scheduled.")
+        if after_file.exists():
+            result = json.loads(after_file.read_text())
+            print(f"Last verification {time.strftime('%Y-%m-%d %H:%M', time.gmtime(result['time']))} UTC: " +
+                  ("everything came back" if not result["problems"] else "; ".join(result["problems"])))
+        return 0
+    if args == ["--cancel"]:
+        subprocess.run(["shutdown", "-c"], capture_output=True)
+        subprocess.run(["systemctl", "disable", VERIFY_UNIT], capture_output=True)
+        print("Cancelled any scheduled reboot.")
+        return 0
+    if args == ["--verify"]:
+        if not before_file.exists():
+            return 0
+        before = json.loads(before_file.read_text())
+        deadline, problems, after = time.time() + 300, [], {}
+        while True:
+            after = snapshot()
+            problems = compare(before, after)
+            if not problems or time.time() > deadline:
+                break
+            time.sleep(20)
+        after_file.write_text(json.dumps({"time": time.time(), "problems": problems, "acknowledged": False}) + "\n")
+        before_file.unlink()
+        subprocess.run(["systemctl", "disable", VERIFY_UNIT], capture_output=True)
+        events.record_anywhere("manual" if not problems else "tool-failed", "reboot",
+                               "after reboot: " + ("everything came back" if not problems else "; ".join(problems)))
+        return 0 if not problems else EXIT_FAILED
+
+    operator = next((args[i + 1] for i, a in enumerate(args) if a == "--operator-approved" and i + 1 < len(args)), None)
+    at = next((args[i + 1] for i, a in enumerate(args) if a == "--at" and i + 1 < len(args)), None)
+    now = "--now" in args
+    if bool(at) == now or not operator or (at and not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", at)):
+        print("steward reboot: give --at HH:MM or --now, and --operator-approved", file=sys.stderr)
+        return EXIT_USAGE
+    when = "now" if now else at
+    if "--dry-run" in args:
+        print(f"Would record running containers and host answers, enable {VERIFY_UNIT}, and reboot at {when}")
+        return 0
+    before_file.write_text(json.dumps(snapshot()) + "\n")
+    subprocess.run(["systemctl", "enable", VERIFY_UNIT], check=True, capture_output=True)
+    result = subprocess.run(["shutdown", "-r", "+0" if now else at, f"Steward reboot approved: {operator}"[:120]],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        subprocess.run(["systemctl", "disable", VERIFY_UNIT], capture_output=True)
+        print(f"steward reboot: shutdown refused: {result.stderr.strip()}", file=sys.stderr)
+        return EXIT_FAILED
+    events.record_anywhere("manual", todos.current_agent(), f"reboot scheduled for {when}; operator approval: {operator}")
+    print(f"Reboot scheduled for {when}. Verification runs after boot; see steward reboot --status.")
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+# @check    health-services
+# @summary  No systemd unit has failed and no container is unhealthy or restart-looping
+#
+# Failed systemd units, except those in ignore_units with a reason, and
+# containers whose health check fails or which keep restarting.
+import sys
+
+from steward import health, live, paths
+from steward.checks import finding
+from steward.config import ConfigError
+
+try:
+    config = health.settings()
+except ConfigError as error:
+    finding(str(paths.config_file("health")), str(error), "Fix the file")
+    sys.exit(1)
+failed = False
+for unit in health.failed_units(config["ignore_units"]):
+    failed = True
+    finding(unit, "has failed", f"Read why: journalctl -u {unit} -n 50; fix it, or add it to ignore_units with a reason")
+try:
+    live.run(["docker", "ps", "-q"])
+    for name, problem in health.troubled_containers():
+        failed = True
+        finding(name, problem, f"Read its logs: docker logs --tail 100 {name}")
+except live.Unavailable:
+    pass
+sys.exit(1 if failed else 0)

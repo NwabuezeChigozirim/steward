@@ -30,6 +30,30 @@ def todo_summary(cwd: str = "") -> str:
                 due += todo.due
     if open_items:
         parts.append(f"{open_items} open to-dos" + (f", {due} due" if due else "") + ": steward todo list --all")
+    last = paths.state_root() / "doctor" / "last.json"
+    if last.is_file():
+        import json as _json
+        import time as _time
+        try:
+            record = _json.loads(last.read_text())
+            hours = int((_time.time() - record["time"]) // 3600)
+            problems = record["counts"].get("fail", 0) + record["counts"].get("error", 0)
+            if problems:
+                names = ", ".join(p["check"] for p in record["problems"][:4])
+                parts.append(f"doctor ({hours}h ago): {problems} checks found problems ({names}): steward doctor")
+            if hours > 24:
+                parts.append(f"doctor has not run for {hours} hours")
+        except (ValueError, KeyError, OSError):
+            pass
+    after_reboot = paths.state_root() / "health" / "post-reboot.json"
+    if after_reboot.is_file():
+        try:
+            import json as _json
+            result = _json.loads(after_reboot.read_text())
+            if result.get("problems"):
+                parts.append(f"after the last reboot: {len(result['problems'])} problems: steward reboot --status")
+        except (ValueError, OSError):
+            pass
     if "secrets" in paths.enabled_capabilities():
         from steward import secretsindex
         try:

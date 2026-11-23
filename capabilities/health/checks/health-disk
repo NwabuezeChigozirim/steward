@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+# @check    health-disk
+# @summary  The root disk and its inodes have room, and will not fill up soon
+#
+# Records a disk sample on each run and forecasts, from the last 30 days, how
+# many days remain until the root filesystem is full. Reports use above the
+# thresholds in config/health.json and a forecast shorter than forecast_days.
+import sys
+
+from steward import health, paths
+from steward.checks import finding
+from steward.config import ConfigError
+
+try:
+    config = health.settings()
+except ConfigError as error:
+    finding(str(paths.config_file("health")), str(error), "Fix the file")
+    sys.exit(1)
+usage = health.disk_usage("/")
+failed = False
+if usage["percent"] > config["disk_percent"]:
+    failed = True
+    finding("/", f"is {usage['percent']:.0f}% full", "Free space: steward project clean, docker image prune, or archive old work")
+if usage["inode_percent"] > config["inode_percent"]:
+    failed = True
+    finding("/", f"has used {usage['inode_percent']:.0f}% of its inodes", "Find folders with many small files (caches)")
+try:
+    days = health.days_until_full(health.record_disk(usage))
+except OSError:
+    days = None
+if days is not None and days < config["forecast_days"]:
+    failed = True
+    finding("/", f"will be full in about {days:.0f} days at the current growth rate",
+            "Find what is growing (steward project sizes, docker system df) before it fills")
+sys.exit(1 if failed else 0)

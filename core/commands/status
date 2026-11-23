@@ -106,6 +106,14 @@ def main(args: list[str]) -> int:
         for t in scheduled:
             print(f"  {t['unit']:<40} next {when(t['next_us'])}  last {when(t['last_us'])}")
 
+    last = paths.state_root() / "doctor" / "last.json"
+    if last.is_file():
+        try:
+            record = json.loads(last.read_text())
+            when_text = datetime.fromtimestamp(record["time"], tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+            print(f"\nDoctor     {when_text}: " + ", ".join(f"{v} {k}" for k, v in record["counts"].items() if v))
+        except (ValueError, KeyError):
+            pass
     print(f"\nSteward    {steward_info['version']} at {steward_info['framework']}; "
           f"{steward_info['commands']} commands, {steward_info['checks']} checks; "
           f"machine repository {steward_info['machine_repository'] or 'not set up'}")

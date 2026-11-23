@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+# @check    health-certificates
+# @summary  No certificate is close to expiry, which would mean a renewal failed
+#
+# Checks the HTTPS certificate of every public and private host in
+# exposure.json (when the exposure capability has it) and of any
+# certificate_hosts in config/health.json. Certificates renew about 30 days
+# before expiry, so one within cert_days means renewal is failing.
+import sys
+from datetime import datetime, timezone
+
+from steward import health, paths
+from steward.checks import finding, skip
+from steward.config import ConfigError
+
+try:
+    config = health.settings()
+except ConfigError as error:
+    finding(str(paths.config_file("health")), str(error), "Fix the file")
+    sys.exit(1)
+hosts = list(config["certificate_hosts"])
+try:
+    from steward import exposure
+    hosts += [h["host"] for h in exposure.load()["hosts"] if h["class"] in ("public", "private")]
+except (ConfigError, ImportError):
+    pass
+hosts = sorted(set(hosts))
+if not hosts:
+    skip("no hosts to check")
+failed = False
+now = datetime.now(timezone.utc)
+for host in hosts:
+    try:
+        expires = health.certificate_expiry(host)
+    except (OSError, ValueError) as error:
+        failed = True
+        finding(host, f"has no valid certificate: {error}", "Check the route and that DNS points at this machine")
+        continue
+    days = (expires - now).days
+    if days < config["cert_days"]:
+        failed = True
+        finding(host, f"certificate expires in {days} days ({expires:%Y-%m-%d}), so renewal is failing",
+                "Check the proxy's ACME log for this host; a DNS change or a rate limit is the usual cause")
+sys.exit(1 if failed else 0)

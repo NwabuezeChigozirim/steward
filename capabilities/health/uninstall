@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""Uninstall health's timers and services. Usage: uninstall [--dry-run]"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
+names = ["steward-doctor.timer", "steward-doctor.service", "steward-health-fix.timer", "steward-health-fix.service",
+         "steward-reboot-verify.service"]
+if "--dry-run" in sys.argv[1:]:
+    print("Would stop and remove " + ", ".join(names))
+    sys.exit(0)
+subprocess.run(["systemctl", "disable", "--now", *[n for n in names if n.endswith(".timer")], "steward-reboot-verify.service"],
+               capture_output=True)
+for name in names:
+    (UNITS / name).unlink(missing_ok=True)
+subprocess.run(["systemctl", "daemon-reload"], capture_output=True)
+print("Removed health's timers and services. The journal cap drop-in stays.")

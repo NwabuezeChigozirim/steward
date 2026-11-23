@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 # @command  doctor
 # @summary  Check the live machine against Steward's rules and report what is wrong
-# @writes   no
+# @writes   yes
 # @risk     low
 #
-# Usage: steward doctor [<check>...] [--json]
+# Usage: steward doctor [<check>...] [--json] [--record] [--dry-run]
 #
 # Runs every doctor check (machine rules, capabilities, core), or only the
-# named ones. Each problem is printed with the way to fix it. Changes nothing.
+# named ones. Each problem is printed with the way to fix it. It changes nothing
+# on the machine; --record writes only Steward's own result file (--dry-run skips that).
 #
 # Exit 0 when every check passed or was skipped; exit 1 when a check found a
 # problem or is itself broken. Some checks need root and are skipped without it.
+# --record saves the result for steward status and the session line (the
+# health capability's timer runs doctor --record every few hours).
 import json
+import os
 import sys
+import time
 
 from steward import EXIT_FAILED, EXIT_USAGE, live
 from steward import checks as protocol
@@ -24,7 +29,8 @@ LABELS = {"pass": "PASS", "fail": "FAIL", "skip": "SKIP", "error": "BROKEN"}
 
 def main(args: list[str]) -> int:
     as_json = "--json" in args
-    names = [a for a in args if a != "--json"]
+    record = "--record" in args and "--dry-run" not in args
+    names = [a for a in args if a not in ("--json", "--record", "--dry-run")]
     if any(n.startswith("-") for n in names):
         print(f"steward doctor: unknown option {next(n for n in names if n.startswith('-'))}", file=sys.stderr)
         return EXIT_USAGE
@@ -46,6 +52,15 @@ def main(args: list[str]) -> int:
             results.append(protocol.run(entry))
 
     counts = {status: sum(r.status == status for r in results) for status in LABELS}
+    if record and not names:
+        target = paths.state_root() / "doctor" / "last.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temporary = target.with_name(".last.json.tmp")
+        temporary.write_text(json.dumps({"time": time.time(), "counts": counts,
+                                         "problems": [{"check": r.name, "status": r.status, "count": len(r.findings)}
+                                                      for r in results if r.status in ("fail", "error")]}) + "\n")
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, target)
     if as_json:
         print(json.dumps({"root": live.is_root(), "counts": counts,
                           "results": [r.as_dict() for r in results]}, indent=2))
