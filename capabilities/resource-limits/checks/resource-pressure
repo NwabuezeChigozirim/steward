@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+# @check    resource-pressure
+# @summary  No container is near its ceilings, and nothing was killed for lack of memory
+#
+# From one docker stats snapshot: containers above the memory threshold of
+# their ceiling (default 80%) or using at least 95% of their CPU ceiling. From
+# the kernel log: processes killed for running out of memory in the last 24
+# hours. From /proc/meminfo: swap use above its threshold (default 50%).
+import sys
+
+from steward import live, paths
+from steward import resources as res
+from steward.checks import finding, skip
+from steward.config import ConfigError
+
+try:
+    config = res.load()
+except ConfigError as error:
+    finding(str(paths.config_file("resources")), str(error), "Fix the file")
+    sys.exit(1)
+try:
+    records = res.containers()
+    stats = res.docker_stats()
+except (OSError, ValueError) as error:
+    skip(f"docker is not readable here: {error}")
+failed = False
+limit = config["pressure"]["memory_percent"] / 100
+for record in records:
+    usage = stats.get(record["name"])
+    if not usage:
+        continue
+    memory, cpu = record.get("memory") or 0, res.actual_cpu(record) / 1e9
+    key, _ = res.budget_key(record, config["containers"])
+    if memory and usage["memory"] > memory * limit:
+        failed = True
+        finding(record["name"], f"uses {usage['memory'] // res.MIB} of {memory // res.MIB} MiB "
+                f"({usage['memory'] * 100 // memory}%)",
+                f"Look for a leak, or raise the budget with the operator: steward limits suggest, then "
+                f"steward limits set {key} ...")
+    if cpu and usage["cpu"] >= cpu * 0.95:
+        failed = True
+        finding(record["name"], f"is pinned at its CPU ceiling ({usage['cpu']:.2f} of {cpu:g} cores)",
+                "Find out why it is busy; raise its budget only with the operator")
+for task in sorted(set(res.oom_kills())):
+    failed = True
+    finding(f"process {task}", "was killed for running out of memory in the last 24 hours",
+            "Find its container and raise its memory budget with the operator, or fix the leak")
+meminfo = live.host()
+if meminfo["swap_total"]:
+    used = 1 - meminfo["swap_free"] / meminfo["swap_total"]
+    if used * 100 > config["pressure"]["swap_percent"]:
+        failed = True
+        finding("swap", f"{used:.0%} of swap is in use", "Memory is short: right-size budgets or reduce workloads")
+sys.exit(1 if failed else 0)

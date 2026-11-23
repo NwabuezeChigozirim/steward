@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+# @command  agent-limits
+# @summary  Show or apply the CPU and memory ceiling shared by all agent sessions
+# @writes   yes
+# @risk     critical
+#
+# Usage: steward agent-limits status
+#        steward agent-limits apply --operator-approved "<what they said>" [--dry-run]
+#
+# Writes steward-agents.slice and drop-ins for the agent services and slices in
+# config/resources.json (CPU quota, memory ceiling, lower CPU weight than
+# production), then reloads systemd. Slice limits take effect at once; a
+# service moved into the slice moves at its next restart (Steward never
+# restarts it). Refuses when current agent memory use is above 80% of the new
+# ceiling, because applying it would kill running agents.
+import subprocess
+import sys
+
+from steward import EXIT_FAILED, EXIT_USAGE, events, safeapply, todos
+from steward import resources as res
+from steward.config import ConfigError
+
+
+def main(args: list[str]) -> int:
+    words = [a for a in args if a != "--dry-run"]
+    if not words or words[0] not in ("status", "apply"):
+        print("steward agent-limits: usage: steward agent-limits status | apply --operator-approved ...", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        agents = res.load()["agents"]
+    except ConfigError as error:
+        print(f"steward agent-limits: {error}", file=sys.stderr)
+        return EXIT_FAILED
+    total = res.total_memory()
+    expected = res.expected_cgroup(agents, total)
+    slices = [res.AGENT_SLICE, *agents["slices"]]
+    if words[0] == "status":
+        print(f"Ceiling: {agents['cpu_cores']} cores, {agents['memory_percent']}% of memory "
+              f"({expected['memory.max'] // res.MIB} MiB), CPU weight {agents['cpu_weight']} (production: 100)")
+        for name in slices:
+            live = res.slice_limits(name)
+            print(f"  {name:<24} " + (f"cpu.max {live['cpu.max']}, memory.max {live['memory.max']}, using "
+                                       f"{live['memory.current'] // res.MIB} MiB" if live else "not active"))
+        return 0
+    operator = next((args[i + 1] for i, a in enumerate(args) if a == "--operator-approved" and i + 1 < len(args)), None)
+    for name in agents["slices"]:
+        live = res.slice_limits(name)
+        if live and live["memory.current"] > expected["memory.max"] * 0.8:
+            print(f"steward agent-limits: {name} uses {live['memory.current'] // res.MIB} MiB, above 80% of the new "
+                  "ceiling; applying it would kill running agents. Raise memory_percent first.", file=sys.stderr)
+            return 3
+
+    def verify():
+        problems = []
+        for name in agents["slices"]:
+            live = res.slice_limits(name)
+            if live and (live["cpu.max"] != expected["cpu.max"] or live["cpu.weight"] != expected["cpu.weight"]):
+                problems.append(f"{name} did not take the new limits ({live['cpu.max']})")
+        return problems
+    plan = safeapply.Plan(name="agent-limits", files=res.agent_slice_files(agents),
+                          validate=[["systemd-analyze", "verify", *[str(p) for p in res.agent_slice_files(agents)
+                                                                    if p.suffix in (".slice",)]]],
+                          apply=[["systemctl", "daemon-reload"]], restore_commands=[["systemctl", "daemon-reload"]],
+                          verify=verify, revert_after=300)
+    if "--dry-run" in args:
+        print("\n".join(safeapply.describe(plan)))
+        return 0
+    if not operator:
+        print("steward agent-limits: this caps every agent session; give --operator-approved", file=sys.stderr)
+        return EXIT_USAGE
+    outcome = safeapply.run(plan)
+    print("\n".join(f"  {step}" for step in outcome.steps))
+    events.record_anywhere("manual", todos.current_agent(), f"agent-limits apply ({'ok' if outcome.ok else 'reverted'}); "
+                           f"operator approval: {operator}")
+    if outcome.ok and agents["services"]:
+        print("Services move into the agent slice at their next restart: " + ", ".join(agents["services"]))
+    return 0 if outcome.ok else EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

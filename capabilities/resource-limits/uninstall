@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Uninstall resource-limits' timers. Container ceilings and the agent slice stay as they are. Usage: uninstall [--dry-run]"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
+names = [f"steward-limits-{j}.{k}" for j in ("reconcile", "sample") for k in ("timer", "service")]
+if "--dry-run" in sys.argv[1:]:
+    print("Would stop and remove " + ", ".join(names) + "; ceilings stay")
+    sys.exit(0)
+subprocess.run(["systemctl", "disable", "--now", *[n for n in names if n.endswith(".timer")]], capture_output=True)
+for name in names:
+    (UNITS / name).unlink(missing_ok=True)
+subprocess.run(["systemctl", "daemon-reload"], capture_output=True)
+print("Removed the reconcile and sampler timers. Container ceilings and the agent slice are unchanged.")

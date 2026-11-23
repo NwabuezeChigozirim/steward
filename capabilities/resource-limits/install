@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+"""Install resource-limits: the reconcile timer (every 30 seconds) and the usage sampler (every 5 minutes), each
+bounded. The agent ceiling is applied separately with the operator's approval (steward agent-limits apply).
+Usage: install [--dry-run]"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import paths  # noqa: E402
+from steward import resources as res  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
+STEWARD = paths.framework_root() / "bin" / "steward"
+JOBS = {"steward-limits-reconcile": ("reconcile container ceilings", "limits reconcile", "30s"),
+        "steward-limits-sample": ("sample container usage for right-sizing", "limits sample", "5min")}
+
+
+def files() -> dict[Path, str]:
+    result = {}
+    for unit, (what, command, every) in JOBS.items():
+        result[UNITS / f"{unit}.service"] = (f"[Unit]\nDescription=Steward: {what}\n\n[Service]\nType=oneshot\n"
+                                             f"ExecStart={STEWARD} {command}\nCPUQuota=25%\nMemoryMax=128M\n")
+        result[UNITS / f"{unit}.timer"] = (f"[Unit]\nDescription=Steward: {what}\n\n[Timer]\nOnBootSec=1min\n"
+                                           f"OnUnitInactiveSec={every}\n\n[Install]\nWantedBy=timers.target\n")
+    return result
+
+
+try:
+    res.load()
+except ConfigError as error:
+    print(f"resource-limits: {error}", file=sys.stderr)
+    sys.exit(3)
+if "--dry-run" in sys.argv[1:]:
+    for path in files():
+        print(f"Would write {path}")
+    print("Would enable " + ", ".join(f"{u}.timer" for u in JOBS) + "; the agent ceiling needs steward agent-limits apply")
+    sys.exit(0)
+for path, content in files().items():
+    path.write_text(content, encoding="utf-8")
+subprocess.run(["systemctl", "daemon-reload"], check=True)
+subprocess.run(["systemctl", "enable", "--now", *[f"{u}.timer" for u in JOBS]], check=True)
+print("Installed resource-limits: reconcile and sampler timers on. Next, with the operator: steward agent-limits apply.")

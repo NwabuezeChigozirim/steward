@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+# @command  run
+# @summary  Run a heavy command (build, install, tests) inside a CPU and memory ceiling
+# @writes   no
+# @risk     low
+#
+# Usage: steward run [--cpus N] [--memory SIZE] -- <command> [args...]
+#
+# Runs the command in a systemd scope inside the agent slice, with a CPU ceiling
+# (default from config/resources.json, run_defaults) and a memory ceiling
+# (default likewise; SIZE like 512M or 4G). The command's exit status is
+# returned. Use it for builds, installs and test suites; a guard points to it.
+import os
+import sys
+
+from steward import EXIT_USAGE
+from steward import resources as res
+from steward.config import ConfigError
+
+
+def main(args: list[str]) -> int:
+    if "--" not in args or args.index("--") == len(args) - 1:
+        print("steward run: usage: steward run [--cpus N] [--memory SIZE] -- <command>", file=sys.stderr)
+        return EXIT_USAGE
+    split = args.index("--")
+    options, command = args[:split], args[split + 1:]
+    try:
+        defaults = res.load()["run_defaults"]
+        cpus, memory = defaults["cpus"], defaults["memory_mib"] * res.MIB
+        index = 0
+        while index < len(options):
+            if options[index] == "--cpus" and index + 1 < len(options):
+                cpus = float(options[index + 1])
+            elif options[index] == "--memory" and index + 1 < len(options):
+                memory = res.parse_size(options[index + 1])
+            else:
+                raise ValueError(f"unknown option {options[index]}")
+            index += 2
+        if not 0 < cpus <= (os.cpu_count() or 1) or memory < 64 * res.MIB:
+            raise ValueError("cpus must be within the machine's cores and memory at least 64M")
+    except (ConfigError, ValueError) as error:
+        print(f"steward run: {error}", file=sys.stderr)
+        return EXIT_USAGE
+    scope = ["systemd-run", "--scope", "--quiet", f"--slice={res.AGENT_SLICE}", "-p", f"CPUQuota={int(cpus * 100)}%",
+             "-p", f"MemoryMax={memory}", "-p", f"MemorySwapMax={memory}", "--", *command]
+    os.execvp(scope[0], scope)
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

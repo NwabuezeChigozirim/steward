@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+# @command  limits
+# @summary  Show, reconcile, sample and right-size container CPU and memory ceilings
+# @writes   yes
+# @risk     high
+#
+# Usage: steward limits status [--json]
+#        steward limits reconcile [--dry-run]
+#        steward limits sample
+#        steward limits suggest [--json]
+#        steward limits set <section:key> --cpus N --memory-mib N --operator-approved "<...>" [--dry-run]
+#
+# reconcile applies missing or changed ceilings from config/resources.json to
+# running containers without restarting them, and refuses to lower memory below
+# 125% of current use. sample records usage (a timer runs it every 5 minutes;
+# 14 days kept). suggest proposes ceilings from observed peaks. set changes one
+# budget in resources.json; reconcile then applies it. Changing budgets is the
+# operator's decision: suggest, then ask.
+import argparse
+import json
+import sys
+
+from steward import EXIT_FAILED, EXIT_USAGE, paths
+from steward import resources as res
+from steward.config import ConfigError
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward limits: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def main(args: list[str]) -> int:
+    parser = Parser(prog="steward limits", add_help=False)
+    actions = parser.add_subparsers(dest="action", required=True, parser_class=Parser)
+    for name in ("status", "suggest"):
+        actions.add_parser(name, add_help=False).add_argument("--json", action="store_true")
+    actions.add_parser("reconcile", add_help=False).add_argument("--dry-run", action="store_true")
+    actions.add_parser("sample", add_help=False)
+    setter = actions.add_parser("set", add_help=False)
+    setter.add_argument("key")
+    setter.add_argument("--cpus", type=float, required=True)
+    setter.add_argument("--memory-mib", type=int, required=True)
+    setter.add_argument("--operator-approved", required=True)
+    setter.add_argument("--dry-run", action="store_true")
+    opts = parser.parse_args(args)
+    try:
+        config = res.load()
+        budgets = config["containers"]
+        if opts.action == "set":
+            section, _, key = opts.key.partition(":")
+            if section not in ("containers", "resources", "services") or not key:
+                raise ConfigError("the key is section:name, for example resources:web (see steward limits status)")
+            res._limits({"cpus": opts.cpus, "memory_mib": opts.memory_mib}, "the new budget")
+            path = paths.config_file("resources")
+            data = json.loads(path.read_text()) if path.exists() else {}
+            data.setdefault("containers", {}).setdefault(section, {})[key] = {"cpus": opts.cpus,
+                                                                               "memory_mib": opts.memory_mib}
+            if opts.dry_run:
+                print(f"Would set {section}:{key} to {opts.cpus} CPUs and {opts.memory_mib} MiB in {path}")
+                return 0
+            path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            res.load()
+            print(f"Set {section}:{key}. Apply with: steward limits reconcile")
+            return 0
+        records = res.containers()
+        if opts.action == "status":
+            rows = []
+            for record in records:
+                key, _ = res.budget_key(record, budgets)
+                rows.append({"container": record["name"], "budget": key, "cpus": res.actual_cpu(record) / 1e9,
+                             "memory_mib": (record.get("memory") or 0) // res.MIB})
+            if opts.json:
+                print(json.dumps(rows, indent=2))
+            else:
+                for row in rows:
+                    print(f"  {row['container'][:44]:<44} {row['cpus']:>5g} CPU {row['memory_mib']:>6} MiB  {row['budget']}")
+            return 0
+        if opts.action == "reconcile":
+            actions = res.reconcile(budgets, records, apply=not opts.dry_run)
+            for action in actions:
+                print(json.dumps(action))
+            print(f"{len(records)} containers checked, {len(actions)} needed a change.")
+            return EXIT_FAILED if any(a["result"].startswith(("refused", "failed")) for a in actions) else 0
+        if opts.action == "sample":
+            print(f"Recorded {res.record_sample(records, res.docker_stats(), budgets)}")
+            return 0
+        samples = []
+        for path in sorted(res.samples_dir().glob("*.jsonl")) if res.samples_dir().is_dir() else []:
+            samples += [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+        proposals = res.suggestions(samples, records, budgets)
+        if opts.json:
+            print(json.dumps(proposals, indent=2))
+        else:
+            for p in proposals:
+                print(f"  {p['key']:<50} now {p['now_cpus']:g} CPU / {p['now_memory_mib']} MiB; peak {p['peak_cpus']} CPU "
+                      f"/ {p['peak_memory_mib']} MiB; suggest {p['cpus']:g} CPU / {p['memory_mib']} MiB")
+            print(f"{len(proposals)} suggestions from {len(samples)} samples. Ask the operator before applying any.")
+        return 0
+    except (ConfigError, ValueError) as error:
+        print(f"steward limits: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

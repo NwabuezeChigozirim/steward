@@ -1,4 +1,5 @@
 import ipaddress
+import json
 import os
 import re
 import subprocess
@@ -60,3 +61,37 @@ class RepositoryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CapabilityFoldersTest(unittest.TestCase):
+    """Every capability is complete and valid, whether or not any machine enables it."""
+
+    def test_every_capability_is_valid(self):
+        from steward import commands as cmds
+        from steward import guards as guard_module
+        problems = []
+        for folder in sorted((ROOT / "capabilities").iterdir()):
+            if not folder.is_dir():
+                continue
+            name = folder.name
+            try:
+                manifest = json.loads((folder / "capability.json").read_text())
+                if manifest.get("name") != name or not manifest.get("summary"):
+                    problems.append(f"{name}: capability.json needs its own name and a summary")
+                if set(manifest) - {"_note", "name", "summary", "requires", "settings"}:
+                    problems.append(f"{name}: capability.json has unknown keys")
+            except (OSError, ValueError) as error:
+                problems.append(f"{name}: capability.json unreadable: {error}")
+            for required in ("policy.md", "README.md"):
+                if not (folder / required).is_file():
+                    problems.append(f"{name}: missing {required}")
+            for script in ("install", "uninstall"):
+                if not os.access(folder / script, os.X_OK):
+                    problems.append(f"{name}: {script} missing or not executable")
+            for kind, sub in ((cmds.COMMAND, "commands"), (cmds.CHECK, "checks")):
+                for entry in cmds.discover([(name, folder / sub)], kind):
+                    problems += [f"{name}/{sub}/{entry.name}: {p}" for p in entry.problems]
+            for path in sorted((folder / "guards").glob("*.py")) if (folder / "guards").is_dir() else []:
+                guard = guard_module.load(path, name)
+                problems += [f"{name}/guards/{path.name}: {p}" for p in guard.problems]
+        self.assertEqual(problems, [])

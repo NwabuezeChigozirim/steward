@@ -1,0 +1,7 @@
+{
+  "_note": "Container ceilings, a shared ceiling for agent sessions, bounded host jobs, pressure alerts, right-sizing (D62-D65).",
+  "name": "resource-limits",
+  "summary": "Container and agent ceilings, bounded jobs, pressure alerts and right-sizing",
+  "requires": [],
+  "settings": ["resources"]
+}
