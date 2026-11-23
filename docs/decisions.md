@@ -189,3 +189,12 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | D80 | Installs are pinned and verified: `steward tool add` needs a pinned version plus a checksum or a signed source (apt repository, npm integrity); a guard blocks piping a download into a shell and points to `steward tool add`. |
 | D81 | Updates: `steward tool outdated` lists pending updates for system packages, npm and registered tools, and updates run through a recording command. Agent CLIs keep their own automatic updates, with their versions recorded. |
 | D82 | The allowed host packages become a JSON list checked by `doctor`, and each tool states whether the workspace account may run it, with links and permissions following. |
+
+### health
+
+| # | Decision |
+|---|---|
+| D83 | Health checks in `doctor`: disk and inode use with a "full in N days" forecast; failed systemd units (with a reviewed ignore list) and unhealthy or restart-looping containers; certificates within 21 days of expiry, clock synchronisation and journal size; pending security updates and how long a required reboot has been waiting. |
+| D84 | `doctor` runs on a timer every few hours, keeps its latest result, and every agent session starts with one line summarising it next to the to-do line; `steward status` shows it. |
+| D85 | `steward reboot` runs preflight checks, reboots at a time the operator chooses, then verifies containers are healthy and routes answer, and records the result. Always with the operator's approval. |
+| D86 | Safe automatic fixes, logged: cap the system journal and remove dangling Docker images; never restart services. Not chosen: an outside uptime monitor. |
