@@ -1,0 +1,7 @@
+{
+  "_note": "What is reachable from outside, declared and checked: public, private (gated) or tailnet (D58-D61).",
+  "name": "exposure",
+  "summary": "Declared public ports and web hosts, checked against live routes and from outside",
+  "requires": [],
+  "settings": ["exposure"]
+}

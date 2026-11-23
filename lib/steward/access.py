@@ -207,7 +207,5 @@ def save_seen(data: dict) -> None:
 
 
 def declared_public() -> list[tuple[str, int]]:
-    path = paths.config_file("exposure")
-    data = read_optional(path, {"public", "hosts"})
-    return [(d["proto"], d["port"]) for d in
-            require_list_of_objects(path, data, "public", {"proto": str, "port": int, "why": str})]
+    from steward import exposure
+    return [(d["proto"], d["port"]) for d in exposure.load()["ports"]]

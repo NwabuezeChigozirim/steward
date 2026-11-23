@@ -39,6 +39,16 @@ def todo_summary() -> str:
             parts.append("the secrets index is invalid: steward doctor secrets-index")
         if owed:
             parts.append(f"{owed} secrets owe a rotation: steward secret list --exposed")
+    if "exposure" in paths.enabled_capabilities():
+        from steward import exposure
+        try:
+            config = exposure.load()
+            today = todos.today()
+            expired = [h for h in config["hosts"] + config["ports"] if h["until"] and h["until"] < today]
+            if expired:
+                parts.append(f"{len(expired)} exposures past their until date: steward exposure status")
+        except Exception:
+            parts.append("exposure.json is invalid: steward exposure status")
     if "access" in paths.enabled_capabilities():
         from steward import access
         new_sources = len(access.load_seen().get("unacknowledged", []))

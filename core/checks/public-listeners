@@ -11,14 +11,13 @@
 #   {"public": [{"proto": "tcp", "port": 443, "why": "HTTPS for the web entry point"}]}
 import sys
 
-from steward import live, paths
+from steward import exposure, live, paths
 from steward.checks import finding, skip
-from steward.config import ConfigError, read_optional, require_list_of_objects
+from steward.config import ConfigError
 
 path = paths.config_file("exposure")
 try:
-    settings = read_optional(path, {"public"})
-    declared = require_list_of_objects(path, settings, "public", {"proto": str, "port": int, "why": str})
+    declared = exposure.load()["ports"]
 except ConfigError as error:
     finding(str(path), str(error), "Fix the file so it holds one valid JSON object with the documented shape")
     sys.exit(1)

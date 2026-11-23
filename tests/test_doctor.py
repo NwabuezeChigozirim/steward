@@ -166,7 +166,7 @@ class PublicListenersTest(Doctor):
         self.machine.config("exposure", '{"public": [{"proto": "tcp", "port": 22}]}')
         code, result = self.status_of("public-listeners")
         self.assertEqual(code, 1)
-        self.assertIn("exactly the keys", result["findings"][0]["problem"])
+        self.assertIn("must have proto, port, why", result["findings"][0]["problem"])
 
 
 class StatusTest(unittest.TestCase):

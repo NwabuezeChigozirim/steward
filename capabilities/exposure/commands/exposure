@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+# @command  exposure
+# @summary  Show what is reachable from outside and check it against exposure.json
+# @writes   yes
+# @risk     high
+#
+# Usage: steward exposure status [--json]
+#        steward exposure verify
+#        steward exposure middlewares --operator-approved "<what they said>" [--dry-run]
+#
+# status lists every declared host and port with its class and expiry, and
+# every difference between the live routes and the declarations. verify
+# requests each host from outside: private hosts must send visitors to the
+# login gate (also with a forged identity header), tailnet hosts must refuse a
+# public address, public hosts must answer over valid HTTPS. middlewares writes
+# Steward's security-headers and tailnet-only middlewares into the proxy's
+# dynamic directory with safe-apply; attaching them to apps is done per app.
+import json
+import sys
+
+from steward import EXIT_FAILED, EXIT_USAGE, exposure, safeapply, todos
+from steward.config import ConfigError
+
+
+def main(args: list[str]) -> int:
+    words = [a for a in args if a not in ("--json", "--dry-run")]
+    if not words or words[0] not in ("status", "verify", "middlewares"):
+        print("steward exposure: usage: steward exposure status | verify | middlewares", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        config = exposure.load()
+    except ConfigError as error:
+        print(f"steward exposure: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+    if words[0] == "status":
+        routes, unreadable = exposure.live_routes()
+        problems = exposure.evaluate(config, routes, todos.today())
+        if "--json" in args:
+            print(json.dumps({"hosts": config["hosts"], "ports": config["ports"], "problems": [list(p) for p in problems],
+                              "unreadable": unreadable}, indent=2, default=str))
+            return 0
+        for host in config["hosts"]:
+            until = f"  until {host['until']}" if host["until"] else ""
+            print(f"  {host['class']:<8} {host['host']:<40} {host['why'][:50]}{until}")
+        for port in config["ports"]:
+            print(f"  port     {port['proto']} {port['port']:<36} {port['why'][:50]}")
+        for subject, problem, _ in problems:
+            print(f"  ! {subject}: {problem}")
+        for item in unreadable:
+            print(f"  ! unreadable proxy file: {item}")
+        return 0 if not problems and not unreadable else EXIT_FAILED
+
+    if words[0] == "verify":
+        problems = exposure.outside_problems(config)
+        for subject, problem, _ in problems:
+            print(f"  ! {subject}: {problem}")
+        print(f"{len(config['hosts'])} hosts checked from outside, {len(problems)} problems.")
+        return 0 if not problems else EXIT_FAILED
+
+    operator = next((args[i + 1] for i, a in enumerate(args) if a == "--operator-approved" and i + 1 < len(args)), None)
+    target = exposure.traefik_dynamic_dir() / "steward.yaml"
+
+    def verify():
+        return [f"{s}: {p}" for s, p, _ in exposure.outside_problems(config)]
+    plan = safeapply.Plan(name="exposure-middlewares", files={target: exposure.render_middlewares()},
+                          verify=verify, revert_after=300)
+    if "--dry-run" in args:
+        print("\n".join(safeapply.describe(plan)))
+        return 0
+    if not operator:
+        print("steward exposure: middlewares changes the proxy; give --operator-approved", file=sys.stderr)
+        return EXIT_USAGE
+    outcome = safeapply.run(plan)
+    print("\n".join(f"  {step}" for step in outcome.steps))
+    return 0 if outcome.ok else EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

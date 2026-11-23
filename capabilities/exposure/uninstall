@@ -1,0 +1,4 @@
+#!/usr/bin/env python3
+"""Uninstall the exposure capability. Changes nothing: exposure.json and any proxy middlewares stay."""
+import sys
+print(("Would leave" if "--dry-run" in sys.argv[1:] else "Left") + " exposure.json and the proxy unchanged.")

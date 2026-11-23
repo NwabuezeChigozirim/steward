@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""Install the exposure capability: checks that exposure.json is valid. Changes nothing on the proxy; the
+middlewares are added with steward exposure middlewares and the operator's approval. Usage: install [--dry-run]"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import exposure, paths  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+path = paths.config_file("exposure")
+if not path.exists():
+    print(f"exposure: {path} does not exist; declare the public ports and web hosts first", file=sys.stderr)
+    sys.exit(3)
+try:
+    config = exposure.load()
+except ConfigError as error:
+    print(f"exposure: {error}", file=sys.stderr)
+    sys.exit(3)
+print(("Would enable" if "--dry-run" in sys.argv[1:] else "Enabled") +
+      f" exposure: {len(config['hosts'])} hosts and {len(config['ports'])} ports declared.")

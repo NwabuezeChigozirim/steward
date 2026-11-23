@@ -1,7 +1,7 @@
 import re
 
-from steward import paths
-from steward.config import ConfigError, read_optional, require_list_of_objects
+from steward import exposure
+from steward.config import ConfigError
 from steward.shell import approved, program, segments
 
 NAME = "public-port"
@@ -11,11 +11,8 @@ OVERRIDABLE = True
 
 
 def declared() -> set[tuple[str, int]]:
-    path = paths.config_file("exposure")
     try:
-        settings = read_optional(path, {"public"})
-        return {(d["proto"], d["port"]) for d in
-                require_list_of_objects(path, settings, "public", {"proto": str, "port": int, "why": str})}
+        return {(d["proto"], d["port"]) for d in exposure.load()["ports"]}
     except ConfigError:
         return set()
 
