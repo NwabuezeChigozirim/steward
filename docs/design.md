@@ -1,6 +1,6 @@
 # Steward design
 
-Status: draft for the operator's review. Built on `decisions.md` (D1–D32) and `overview.md`.
+Status: approved by the operator on 2026-11-23. Built on `decisions.md` (D1–D35) and `overview.md`.
 
 Sections:
 

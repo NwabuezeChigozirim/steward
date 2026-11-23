@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+# @command  help
+# @summary  List every command on this machine, or show one command in detail
+# @writes   no
+# @risk     low
+#
+# Usage: steward help [<command>] [--check] [--json]
+#
+#   steward help             list commands, grouped by where they come from
+#   steward help <command>   show one command's summary, risk and usage
+#   steward help --check     exit 1 if any command has an invalid header, a duplicate
+#                            name, or still holds the template's placeholder description
+#   steward help --json      print the listing as JSON
+import json
+import sys
+
+from steward import EXIT_FAILED, EXIT_USAGE
+from steward import commands as cmds
+from steward import paths
+
+
+def main(args: list[str]) -> int:
+    check = "--check" in args
+    as_json = "--json" in args
+    words = [a for a in args if a not in ("--check", "--json")]
+    unknown = [w for w in words if w.startswith("-")]
+    if unknown:
+        print(f"steward help: unknown option {unknown[0]}", file=sys.stderr)
+        return EXIT_USAGE
+
+    found = cmds.discover(paths.command_roots())
+    by_name = cmds.index(found)
+    duplicates = cmds.duplicate_problems(by_name)
+
+    if words:
+        name, rest = cmds.resolve(words, by_name)
+        if name is None or rest:
+            print(f"steward help: no command named '{' '.join(words)}'", file=sys.stderr)
+            return EXIT_USAGE
+        command = by_name[name][0]
+        if as_json:
+            print(json.dumps(command.as_dict(), indent=2))
+        else:
+            sys.stdout.write(cmds.help_text(command))
+            for problem in command.problems + ([duplicates[name]] if name in duplicates else []):
+                print(f"  ! {problem}")
+        return 0
+
+    broken = [c for c in found if not c.valid]
+    unfinished = [c for c in found if c.unfinished]
+    if as_json:
+        print(json.dumps({"commands": [c.as_dict() for c in found], "duplicates": duplicates}, indent=2))
+    else:
+        width = max((len(c.name) for c in found), default=0)
+        source = None
+        for command in found:
+            if command.source != source:
+                source = command.source
+                print(f"\n{source}")
+            mark = "!" if not command.valid or command.name in duplicates else "~" if command.unfinished else " "
+            tag = "writes" if command.writes else "      "
+            print(f" {mark} {command.name.ljust(width)}  {tag}  {command.summary}")
+        print("\nsteward help <command> for details. Two-word forms work: 'steward new command' runs new-command.")
+        if broken or duplicates or unfinished:
+            print(f"\n{len(broken)} invalid (!), {len(duplicates)} duplicated, {len(unfinished)} unfinished (~)."
+                  " Run: steward help --check")
+
+    if check:
+        for command in broken:
+            for problem in command.problems:
+                print(f"{command.path}: {problem}", file=sys.stderr)
+        for name, problem in duplicates.items():
+            print(f"{name}: {problem}", file=sys.stderr)
+        for command in unfinished:
+            print(f"{command.path}: still holds the template's placeholder description", file=sys.stderr)
+        return EXIT_FAILED if broken or duplicates or unfinished else 0
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

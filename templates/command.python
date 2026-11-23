@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+# @command  {{NAME}}
+# @summary  {{SUMMARY}}
+# @writes   {{WRITES}}
+# @risk     {{RISK}}
+#
+{{#writes}}
+# Usage: steward {{NAME}} [--dry-run]
+{{/writes}}
+{{^writes}}
+# Usage: steward {{NAME}}
+{{/writes}}
+#
+# Replace this paragraph: what the command checks before it starts, what it
+{{#writes}}
+# changes, how it verifies the result, and how to undo the change.
+{{/writes}}
+{{^writes}}
+# reports, and what a nonzero exit means.
+{{/writes}}
+import sys
+
+from steward import EXIT_FAILED, EXIT_USAGE
+
+
+def main(args: list[str]) -> int:
+{{#writes}}
+    dry_run = "--dry-run" in args
+    args = [a for a in args if a != "--dry-run"]
+{{/writes}}
+    if args:
+        print(f"steward {{NAME}}: unknown argument {args[0]}", file=sys.stderr)
+        return EXIT_USAGE
+    print("steward {{NAME}}: not implemented yet", file=sys.stderr)
+    return EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

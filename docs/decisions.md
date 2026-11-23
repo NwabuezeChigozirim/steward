@@ -1,6 +1,6 @@
 # Decisions
 
-The operator approved these decisions on 2026-11-23. D33–D35 settle the design's open questions and narrow D15 and D30. They are the basis for the design in `design.md`. Change one only with the operator's approval, and record the change here.
+The operator approved these decisions on 2026-11-23. D33–D35 settle the design's open questions and narrow D15 and D30. They are the basis for the design in `design.md`, which the operator approved on 2026-11-23. Change one only with the operator's approval, and record the change here.
 
 "Operator" is the person who gives the agents their instructions. "Machine" is a server that Steward runs on.
 
@@ -82,4 +82,4 @@ The operator approved these decisions on 2026-11-23. D33–D35 settle the design
 |---|---|
 | D33 | Self-merge protection (D30) in two stages: a guard blocks agents from merging rule proposals during the build; before the mistake loop goes live, agents get their own GitHub account and rules sit in a protected repository that needs the operator's approval. Check whether a private protected repository needs a paid GitHub plan. |
 | D34 | The agent that runs the daily review is a setting in `agents.json`. The default is Claude Code. |
-| D35 | Settings files are JSON (narrows D15). Each file may carry a `"_note"` field for a human explanation, and `steward doctor` validates every file's shape. |
+| D35 | Settings files are JSON (narrows D15), chosen because it is strict: a malformed file fails instead of being half-read, which forces agents to write it correctly. Each file may carry a `"_note"` field for a human explanation, and `steward doctor` validates every file's shape. The same preference applies throughout Steward: reject what is malformed, require explicit values. |
