@@ -9,7 +9,7 @@ Status: design. No code yet.
 | File | Contents |
 |---|---|
 | [docs/overview.md](docs/overview.md) | What Steward is, how it fits together, and its 14 governing principles. Approved. |
-| [docs/decisions.md](docs/decisions.md) | The approved decisions D1–D32. |
+| [docs/decisions.md](docs/decisions.md) | The approved decisions D1–D35. |
 | [docs/design.md](docs/design.md) | The detailed design: layout, CLI, capabilities, adapters, mistake loop, core policy, build order, migration. Draft for review. |
 
 ## Rules for this repository

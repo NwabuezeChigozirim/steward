@@ -38,12 +38,12 @@ One fixed place for each kind of thing (D24). These are defaults; the machine re
 | Generated files (rendered policy, check results, caches) | `/var/lib/steward/` | root | no, rebuilt by `steward apply` |
 | Event log and mistake ledger | `/var/lib/steward/events/`, `/var/lib/steward/ledger/` | root, 0600 | no (may hold redacted evidence) |
 | Secrets | `/var/lib/steward/secrets/` | root, 0700 directory, 0600 files | never; the password manager is the recovery root |
-| Agent tools | `/opt/steward-tools/<tool>/`, with a `tool.toml` in each and links in `/usr/local/bin` | root | the tool list is generated from the `tool.toml` files |
+| Agent tools | `/opt/steward-tools/<tool>/`, with a `tool.json` in each and links in `/usr/local/bin` | root | the tool list is generated from the `tool.json` files |
 | Backups | `/var/backups/steward/<source>/` | root, 0600 | no |
 | Scratch for agents | `/var/tmp/steward/` | root | no, cleaned by age |
 | Project workspaces | `/home/projects/<slug>/` | unprivileged `projects` account | each project's own repository |
 
-`steward doctor` reports anything that breaks this layout: unknown files at the top of `/root`, secrets outside the secrets directory, a secret file inside a Git tree, tools on the PATH with no `tool.toml`, backups outside the backup directory.
+`steward doctor` reports anything that breaks this layout: unknown files at the top of `/root`, secrets outside the secrets directory, a secret file inside a Git tree, tools on the PATH with no `tool.json`, backups outside the backup directory.
 
 ## 3. The framework repository
 
@@ -62,8 +62,8 @@ steward/
   capabilities/
     <name>/                    # section 4
   roles/
-    dev.toml
-    host.toml
+    dev.json
+    host.json
   adapters/
     claude-code/
     codex/
@@ -76,7 +76,7 @@ steward/
   docs/
 ```
 
-Language: Python 3.11 or later, standard library only. Ubuntu 24.04 and Debian 12 ship it, so a fresh server needs nothing installed before Steward runs. Individual commands may be Bash or Python. Settings files use TOML because Python reads it without extra packages (this narrows D15's "structured files" to TOML).
+Language: Python 3.11 or later, standard library only. Ubuntu 24.04 and Debian 12 ship it, so a fresh server needs nothing installed before Steward runs. Individual commands may be Bash or Python. Settings files are JSON (D35): Python reads it with no extra packages, and it is strict. JSON has no comments, so every settings file may carry a `"_note"` field for a short human explanation, and `steward doctor` validates each file against its expected shape so a syntax mistake fails loudly.
 
 ## 4. Capabilities and roles
 
@@ -84,7 +84,7 @@ A capability is one folder that holds everything it needs (D25):
 
 ```
 capabilities/private-web/
-  capability.toml        # name, summary, slot it fills (if any), what it requires, settings it takes
+  capability.json        # name, summary, slot it fills (if any), what it requires, settings it takes
   policy.md              # a few lines added to the agents' policy when enabled
   commands/              # e.g. add-private-app
   checks/                # e.g. every route marked private carries the login gate
@@ -115,10 +115,12 @@ First capabilities, taken from what the first machine already does:
 
 Roles are lists of capabilities with default settings:
 
-```toml
-# roles/host.toml
-capabilities = ["commit-authorship", "resource-limits", "exposure", "backups",
-                "mistake-loop", "coolify", "traefik", "authentik", "private-web"]
+```json
+{
+  "_note": "roles/host.json: a machine that hosts live products",
+  "capabilities": ["commit-authorship", "resource-limits", "exposure", "backups",
+                   "mistake-loop", "coolify", "traefik", "authentik", "private-web"]
+}
 ```
 
 `dev` adds `workspaces`, `artifact-delivery` and `device-testing` and leaves the hosting capabilities optional. A machine picks a role and can add or remove capabilities.
@@ -127,10 +129,10 @@ capabilities = ["commit-authorship", "resource-limits", "exposure", "backups",
 
 ```
 /etc/steward/
-  machine.toml        # name, role, extra or removed capabilities, slot choices,
+  machine.json        # name, role, extra or removed capabilities, slot choices,
                       # operator Git identity, path overrides
-  agents.toml         # which agents, skills and MCP servers (section 8)
-  config/<capability>.toml   # settings per capability: budgets, public ports, domains
+  agents.json         # which agents, skills and MCP servers (section 8)
+  config/<capability>.json   # settings per capability: budgets, public ports, domains
   notes/              # one small file per topic, only what cannot be observed:
                       # why a choice was made, who owns what, things outside the machine
   decisions/          # short decision records
@@ -176,8 +178,8 @@ Built-in commands:
 | `steward status` | Live facts: host, OS, allowed versus installed host packages, containers with their limits, public listeners, routes and their class, timers, tools, recent `doctor` result |
 | `steward doctor` | Runs every check; nonzero when something is wrong; also runs on a timer |
 | `steward apply [--check]` | Brings the machine in line with the two repositories: capabilities, adapters, hooks, timers. `--check` changes nothing and reports drift |
-| `steward capability enable/disable <name>` | Runs the capability's install or uninstall, updates `machine.toml` |
-| `steward tool add/list/remove` | Installs an agent tool into `/opt/steward-tools` with its `tool.toml` and PATH link |
+| `steward capability enable/disable <name>` | Runs the capability's install or uninstall, updates `machine.json` |
+| `steward tool add/list/remove` | Installs an agent tool into `/opt/steward-tools` with its `tool.json` and PATH link |
 | `steward secret where <name>` | Prints where a secret is kept, never its value |
 | `steward new command <name>` | Writes a command from the template, in the machine or a capability |
 | `steward mistake "<text>"` | Adds an entry to the mistake log by hand |
@@ -221,8 +223,8 @@ Guards are a guide, not a security boundary: an agent can still reach the same r
 - Every route marked private carries the login gate.
 - Every container has CPU and memory ceilings.
 - Installed host packages match the allowed list.
-- Agent wiring matches `agents.toml` (adapters `--check`).
-- Every tool on the PATH has a `tool.toml`.
+- Agent wiring matches `agents.json` (adapters `--check`).
+- Every tool on the PATH has a `tool.json`.
 - Layout: no unknown files at the top of `/root`; secrets only in the secrets directory and never in a Git tree; backups only in the backup directory and not stale.
 - The machine repository has no old uncommitted changes.
 - Guards are wired into every enabled agent.
@@ -231,17 +233,24 @@ Guards are a guide, not a security boundary: an agent can still reach the same r
 
 ## 8. Agent adapters
 
-`/etc/steward/agents.toml` is the one list:
+`/etc/steward/agents.json` is the one list:
 
-```toml
-agents = ["claude-code", "codex", "cursor"]
-skills = ["correct", "reflect", "recall"]          # from steward/skills, plus machine extras
-[mcp.rea]
-command = "/usr/local/bin/rea"
-[mcp.hostinger]
-command = "/usr/local/bin/hostinger-api-mcp"
-secret_env = { HOSTINGER_API_TOKEN = "hostinger-api.token" }   # file name in the secrets directory
+```json
+{
+  "agents": ["claude-code", "codex", "cursor"],
+  "skills": ["correct", "reflect", "recall"],
+  "review_agent": "claude-code",
+  "mcp": {
+    "rea": { "command": "/usr/local/bin/rea" },
+    "hostinger": {
+      "command": "/usr/local/bin/hostinger-api-mcp",
+      "secret_env": { "HOSTINGER_API_TOKEN": "hostinger-api.token" }
+    }
+  }
+}
 ```
+
+`skills` names skills from `steward/skills`, plus any the machine adds. `secret_env` maps an environment variable to a file name in the secrets directory; the value is read at launch and never written into an agent's settings file. `review_agent` picks the agent that runs the daily review (D34).
 
 `steward apply` renders, per agent:
 
@@ -265,10 +274,10 @@ hook / doctor / steward mistake
 /var/lib/steward/events/YYYY-MM.jsonl
         │  daily timer; exits at once if nothing new (D31)
         ▼
-steward review ── runs one agent headless, in a bounded systemd scope,
-        │         with the adapted correct/reflect skills
+steward review ── runs the review agent headless (default Claude Code, D34),
+        │         in a bounded systemd scope, with the adapted correct/reflect skills
         ▼
-/var/lib/steward/ledger/<type-id>.toml   (summary, count, agents, evidence, scope, status)
+/var/lib/steward/ledger/<type-id>.json   (summary, count, agents, evidence, scope, status)
         │  count reaches 2  (1 for secrets, exposure, destructive: D19)
         ▼
 pull request: machine repository `rules/` (machine-wide) or the project repository (project)
@@ -282,6 +291,8 @@ Events logged: a guard blocked an action; a command failed; a `doctor` check fai
 Redaction removes values that look like tokens, passwords, keys and connection strings, and any value read from the secrets directory.
 
 The review groups events into mistake types. For each type it records the wrong action and the action that turned out right. At the threshold it proposes a fix at the highest ladder level that works, and its scope (D23). The proposal pull request contains the rule, a test that replays the past mistake and fails, and the ledger summary. The day's proposals reach the operator as one digest, the list of open pull requests.
+
+Until the mistake loop goes live (step M5), the `self-merge` guard is the only thing stopping an agent from merging a proposal. Before M5, agents get their own GitHub account, and rules move to a protected repository where a proposal cannot merge without the operator's approval (D33).
 
 If a mistake type returns after its rule is installed, the review marks the rule broken and raises it first.
 
@@ -353,14 +364,12 @@ Every step has a way back. Steps that change shared agent configuration or live 
 | M1 | Install Steward in check-only mode. `doctor` and `apply --check` report; nothing changes | remove `/opt/steward` |
 | M2 | Create the machine repository from the current infrastructure repository. Policy moves to core plus capability policies; runbooks become commands or notes; the state file is dropped, with only facts that cannot be observed kept as notes; the secrets index and decisions move across. The old repository is kept as an archive | the old repository is untouched |
 | M3 | Point the agents' loaders and hooks at Steward | restore the backed-up loader files |
-| M4 | Register existing tools with `tool.toml` where they are. Move a tool only when nothing depends on its path | delete the `tool.toml` files |
-| M5 | Turn on the guards, the `doctor` timer and the mistake loop | disable the timers and hooks |
+| M4 | Register existing tools with `tool.json` where they are. Move a tool only when nothing depends on its path | delete the `tool.json` files |
+| M5 | Set up the agents' own GitHub account and the protected rules repository (D33); turn on the guards, the `doctor` timer and the mistake loop | disable the timers and hooks |
 | M6 | Replace the full pstack install with the adapted parts (D27); reconcile its drift; the operator decides what happens to uncommitted changes left by other sessions | restore the pstack backup |
 
 ## 13. Open design questions
 
-1. **Stopping agents from merging their own proposals (D30).** Options: the `self-merge` guard only (easy, can be worked around); a separate GitHub token for agents that cannot merge, with branch protection on the machine repository (strong, but direct pushes to the protected branch then also go through pull requests); or protecting only `rules/` with required code-owner review (depends on the GitHub plan's features, to be checked).
-2. **Which agent runs the daily review**, and on whose subscription. Claude Code and Codex both run headless.
-3. **TOML for settings.** It narrows D15; confirm.
-4. **The Codex hook configuration format.** The event names are present in the installed Codex; the exact settings format is confirmed in build step 4.
-5. **The license** for the public release (MIT or Apache-2.0), decided before publication.
+1. **The Codex hook configuration format.** The event names are present in the installed Codex; the exact settings format is confirmed in build step 4.
+2. **The license** for the public release (MIT or Apache-2.0), decided before publication.
+3. **GitHub plan.** Whether protecting a private rules repository needs a paid plan, checked before step M5 (D33).

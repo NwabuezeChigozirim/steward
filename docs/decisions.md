@@ -1,6 +1,6 @@
 # Decisions
 
-The operator approved these decisions on 2026-11-23. They are the basis for the design in `design.md`. Change one only with the operator's approval, and record the change here.
+The operator approved these decisions on 2026-11-23. D33–D35 settle the design's open questions and narrow D15 and D30. They are the basis for the design in `design.md`. Change one only with the operator's approval, and record the change here.
 
 "Operator" is the person who gives the agents their instructions. "Machine" is a server that Steward runs on.
 
@@ -75,3 +75,11 @@ The operator approved these decisions on 2026-11-23. They are the basis for the 
 | D30 | Machine-wide fixes are approved by pull request; merging is the approval. Agents must not be able to merge their own proposals. |
 | D31 | The scheduled review runs daily and is skipped when nothing is new. Proposals reach the operator as one digest. |
 | D32 | Testing on a fresh machine, including binding Docker ports to the loopback address by default, happens in phase 3. The operator chooses the test method then; a paid test server needs the operator's approval. |
+
+## I. Design questions settled
+
+| # | Decision |
+|---|---|
+| D33 | Self-merge protection (D30) in two stages: a guard blocks agents from merging rule proposals during the build; before the mistake loop goes live, agents get their own GitHub account and rules sit in a protected repository that needs the operator's approval. Check whether a private protected repository needs a paid GitHub plan. |
+| D34 | The agent that runs the daily review is a setting in `agents.json`. The default is Claude Code. |
+| D35 | Settings files are JSON (narrows D15). Each file may carry a `"_note"` field for a human explanation, and `steward doctor` validates every file's shape. |
