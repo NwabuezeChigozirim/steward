@@ -171,3 +171,12 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | D72 | Safe platform commands: `steward deploy` with a health wait and automatic rollback to the previous image; safe app creation (private by default, ceilings set, automatic domain cleared before the first deploy, verified from outside); Traefik changes only through Steward-owned files with backup, reload check and automatic rollback; and `steward gate open <host> --for <time>` that closes the gate again automatically. |
 | D73 | Requests to private hosts are written to a rotated Traefik access log on the machine, with a retention limit because it holds IP addresses. |
 | D74 | Not chosen: scoped, expiring API tokens. |
+
+### backups
+
+| # | Decision |
+|---|---|
+| D75 | Every data store is accounted for in `backups.json`: each database and volume has a backup job or an explicit "not needed" with a reason (cache, rebuildable). A check flags undeclared stores. Job types: database dump, volume archive, file paths, and platform (Coolify's database and master key, Authentik's database). |
+| D76 | The engine is restic. Backups are encrypted so that two keys can open them: the operator's and a machine key in the secrets home, so the machine can restore itself and off-site copies are unreadable to anyone else. The restic repository password is tracked as a critical secret. |
+| D77 | The off-site target is chosen when backups are built; until then backups stay on the machine. A paid target needs the operator's approval. |
+| D78 | The scattered dumps and backup files are moved into the backup home or deleted after the operator approves each one, and `home-layout` keeps it that way. Not chosen: restore drills, freshness and integrity checks, and automatic snapshots before deploys and migrations. |
