@@ -161,3 +161,13 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | D67 | Default ACLs on the workspace root keep files created by root editable by the workspace account; `steward fix-ownership <project>` repairs existing files and `doctor` reports drift. |
 | D68 | Workspace upgrades: stale-work alerts (uncommitted or unpushed work older than a set number of days, as a finding and a session-line reminder for that project); `steward project archive` (checksummed tarball in the backup directory, workspace removed only after the operator approves); and a disk report with `steward clean` for rebuildable caches, showing what would go first. |
 | D69 | Not chosen: a check for secret-looking files committed in workspace repositories. |
+
+### hosting platform (coolify, traefik, authentik, private-web)
+
+| # | Decision |
+|---|---|
+| D70 | Platform versions are pinned: auto-update is off, and `steward platform update <component>` backs up, shows what changes, updates, verifies and records the version in the machine repository; `doctor` flags versions that fall behind. |
+| D71 | Login protections: every login-gate account needs an authenticator app or passkey; each private app has an access policy naming who may open it (new apps default to the operator only); the Coolify admin account uses two-factor login; and admin dashboards are reachable only through their gated host or the tailnet class, never on a raw published port. `doctor` checks each of these. |
+| D72 | Safe platform commands: `steward deploy` with a health wait and automatic rollback to the previous image; safe app creation (private by default, ceilings set, automatic domain cleared before the first deploy, verified from outside); Traefik changes only through Steward-owned files with backup, reload check and automatic rollback; and `steward gate open <host> --for <time>` that closes the gate again automatically. |
+| D73 | Requests to private hosts are written to a rotated Traefik access log on the machine, with a retention limit because it holds IP addresses. |
+| D74 | Not chosen: scoped, expiring API tokens. |
