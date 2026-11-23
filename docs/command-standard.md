@@ -86,3 +86,23 @@ A check talks to `steward doctor` in one strict way:
 Anything else marks the check as broken, and `steward doctor` fails: output on a pass, exit 1 with no finding, a line that is not JSON, a finding with missing or extra keys, any other exit code, or more than 60 seconds. Every finding names the fix, so the agent reading it knows the right way without asking. Python checks use `finding()` and `skip()` from `steward.checks`.
 
 Checks read settings from the machine repository's `config/<name>.json`. Settings files are read strictly: one JSON object, no duplicate keys, no unknown keys, and an optional `"_note"` text.
+
+## Guards
+
+A guard blocks an agent's action before it runs. It is one Python file in `core/guards/`, `capabilities/<name>/guards/` or the machine repository's `rules/guards/`, with:
+
+```python
+NAME = "public-port"                      # equals the file name without .py
+SUMMARY = "Containers publish no port on public addresses unless it is declared public"
+KINDS = {"shell"}                         # tool kinds it looks at: shell, edit, question, mcp, other
+OVERRIDABLE = True                        # optional; see below
+
+def check(event):                         # a steward.hookio.HookEvent
+    return None                           # or a denial message that names the right way
+```
+
+`steward help` lists guards and `doctor` (`headers-valid`) validates them. A guard that cannot load or raises is skipped and logged as a `hook-error`; the other guards still run.
+
+Every agent's hooks call `bin/steward-hook`, not `steward hook`, because exit code 2 means "block" to the agents and the dispatcher uses 2 for usage errors. `steward-hook` exits 2 only for a guard's denial; anything that goes wrong exits 1, which the agents treat as "carry on". Test a decision with `steward hook --agent <agent> before-tool --dry-run < input.json`.
+
+**Operator-approved overrides.** A guard with `OVERRIDABLE = True` (today `destructive` and `public-port`) lets a command through when it starts with `STEWARD_APPROVED=<guard>`. This is for an action the operator approved in the conversation. The override is logged as its own event, so the daily review can check that an approval exists. The other guards cannot be overridden.

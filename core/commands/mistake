@@ -1,0 +1,36 @@
+#!/usr/bin/env python3
+# @command  mistake
+# @summary  Add a mistake to the shared mistake log by hand
+# @writes   yes
+# @risk     low
+#
+# Usage: steward mistake "<what went wrong, and what the right way was>" [--dry-run]
+#
+# Use it when the operator corrects you and no hook caught it. The daily review
+# groups log entries into mistake types; a type seen twice gets a proposed fix.
+import sys
+
+from steward import EXIT_USAGE, events, todos
+from steward.redact import redact
+
+
+def main(args: list[str]) -> int:
+    dry_run = "--dry-run" in args
+    words = [a for a in args if a != "--dry-run"]
+    if len(words) != 1 or not words[0].strip() or words[0].startswith("-"):
+        print('steward mistake: usage: steward mistake "<what went wrong>" [--dry-run]', file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        agent = todos.current_agent()
+    except todos.TodoError as error:
+        print(f"steward mistake: {error}", file=sys.stderr)
+        return EXIT_USAGE
+    if dry_run:
+        print(f"Would log (manual, {agent}): {redact(words[0])}")
+        return 0
+    entry = events.record("manual", agent, words[0])
+    print(f"Logged: {entry['summary']}")
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

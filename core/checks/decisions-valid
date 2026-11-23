@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+# @check    decisions-valid
+# @summary  Every kept decision, for the machine and every project, is valid
+#
+# Reads the machine repository's decisions/ and each project's
+# .steward/decisions/. Every file must have exactly the documented keys, an
+# id matching its file name, a scope matching its location, and a replaces
+# field that names an existing decision.
+import sys
+
+from steward import decisions
+from steward.checks import finding
+
+failed = False
+for scope in decisions.all_scopes():
+    _, problems = decisions.scan(scope)
+    for problem in problems:
+        failed = True
+        subject, _, detail = problem.partition(": ")
+        finding(subject, detail or problem, "Repair or remove it; keep decisions only with steward decisions keep")
+sys.exit(1 if failed else 0)

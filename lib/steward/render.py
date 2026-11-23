@@ -40,7 +40,7 @@ class Context:
     version: str = VERSION
 
     def hook_command(self, agent: str, event: str) -> str:
-        return f"{self.steward_bin} hook --agent {agent} {event}"
+        return f"{Path(self.steward_bin).parent / 'steward-hook'} --agent {agent} {event}"
 
 
 def build_context(config: agents.AgentsConfig) -> Context:

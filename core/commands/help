@@ -16,7 +16,7 @@ import sys
 
 from steward import EXIT_FAILED, EXIT_USAGE
 from steward import commands as cmds
-from steward import paths
+from steward import guards, paths
 
 
 def main(args: list[str]) -> int:
@@ -69,6 +69,13 @@ def main(args: list[str]) -> int:
             mark = "!" if not command.valid or duplicate_key in duplicates else "~" if command.unfinished else " "
             tag = "check " if is_check else "writes" if command.writes else "      "
             print(f" {mark} {command.name.ljust(width)}  {tag}  {command.summary}")
+        loaded = guards.discover()
+        if loaded:
+            print("\nguards (block an action before it runs)")
+            for guard in loaded:
+                mark = " " if guard.valid else "!"
+                print(f" {mark} {guard.name.ljust(width)}  guard   {guard.summary}")
+            broken += [g for g in loaded if not g.valid]
         print("\nsteward help <command> for details. Two-word forms work: 'steward new command' runs new-command.")
         if broken or duplicates or unfinished:
             print(f"\n{len(broken)} invalid (!), {len(duplicates)} duplicated, {len(unfinished)} unfinished (~)."

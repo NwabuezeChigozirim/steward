@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+# @command  hook
+# @summary  Entry point for every agent's hooks: guards, mistake log, session hint, answers
+# @writes   yes
+# @risk     low
+#
+# Usage: steward hook --agent claude-code|codex|cursor <event> [--dry-run] < hook-input.json
+#
+# Events: session-start, prompt, before-tool, after-tool, tool-failed, session-end.
+# The agents' hook settings call this; people run it only to test, with --dry-run,
+# which prints the decision and logs nothing.
+#
+#   session-start  adds the one-line to-do summary to the agent's context
+#   prompt         logs a message that looks like an operator correction
+#   before-tool    runs the guards; a denial exits 2 with the guard's message
+#   after-tool     records answers to questions in the answer log
+#   tool-failed    logs the failure
+#
+# Fails open: an internal error is logged and the action goes ahead, so a broken
+# hook cannot stop every agent. Never logs environment values or email addresses.
+import sys
+
+from steward.hookrun import main
+
+sys.exit(main(sys.argv[1:]))

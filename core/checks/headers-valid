@@ -1,16 +1,27 @@
 #!/usr/bin/env python3
 # @check    headers-valid
-# @summary  Every command and check has a valid header and a unique name
+# @summary  Every command, check and guard is valid and has a unique name
 #
 # The same validation steward help --check performs, as a doctor check:
-# invalid headers, duplicate names and unfinished commands.
+# invalid headers, duplicate names and unfinished commands, and guards that
+# cannot load or lack NAME, SUMMARY, KINDS or check().
 import sys
 
 from steward import commands as cmds
-from steward import paths
+from steward import guards, paths
 from steward.checks import finding
 
 failed = False
+seen_guards = {}
+for guard in guards.discover():
+    for problem in guard.problems:
+        failed = True
+        finding(str(guard.path), problem, "Fix the guard; lib/steward/guards.py documents the shape")
+    if guard.name in seen_guards:
+        failed = True
+        finding(f"guard {guard.name}", f"defined more than once: {seen_guards[guard.name]}, {guard.path}",
+                "Rename or remove one of them")
+    seen_guards[guard.name] = guard.path
 for kind, roots in ((cmds.COMMAND, paths.command_roots()), (cmds.CHECK, paths.check_roots())):
     entries = cmds.discover(roots, kind)
     for entry in entries:

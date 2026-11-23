@@ -1,0 +1,129 @@
+"""The logic behind every agent hook. Called by bin/steward-hook (what the agents run) and by steward hook.
+
+Exit 2 means "block" to every agent, so this module returns 2 only for a guard's denial. Anything
+else that goes wrong returns 1, which all three agents treat as "carry on".
+"""
+
+import json
+import os
+import re
+import sys
+
+from steward import decisions, events, guards, todos
+from steward.hookio import AGENTS, EVENTS, context_output, parse
+from steward.shell import approved
+
+BLOCK = 2
+CORRECTION = re.compile(
+    r"(?i)(^\s*(no|nope|stop|wrong|undo|revert)\b|^\s*(don'?t|do not)\b|\bthat'?s (not|wrong)\b|\bnot what i\b|"
+    r"\bi (told|said|asked) you\b|\bwhy (did|are) you\b|\byou (shouldn'?t|didn'?t|should not)\b)")
+
+
+def todo_summary() -> str:
+    open_items, due = 0, 0
+    for scope in todos.all_scopes():
+        items, _ = todos.scan(scope)
+        for todo in items:
+            if todo.data["status"] == "open":
+                open_items += 1
+                due += todo.due
+    if not open_items:
+        return ""
+    return f"Steward: {open_items} open to-dos" + (f", {due} due" if due else "") + ": steward todo list --all"
+
+
+def session_start(agent: str, event, dry_run: bool) -> int:
+    if not dry_run:
+        decisions.prune_answers()
+        env_file = os.environ.get("CLAUDE_ENV_FILE") if agent == "claude-code" else None
+        if env_file:
+            with open(env_file, "a", encoding="utf-8") as handle:
+                handle.write(f"export STEWARD_AGENT={agent}\n")
+    summary = todo_summary()
+    if agent == "cursor":
+        output = {"env": {"STEWARD_AGENT": agent}}
+        if summary:
+            output["additional_context"] = summary
+        print(json.dumps(output))
+    elif summary:
+        print(context_output(agent, "session-start", summary))
+    return 0
+
+
+def before_tool(agent: str, event, dry_run: bool) -> int:
+    found = guards.discover()
+    denials, errors = guards.evaluate(event, found)
+    if not dry_run:
+        for name, problem in errors:
+            events.record("hook-error", agent, f"guard {name}: {problem}", guard=name, cwd=event.cwd,
+                          session=event.session)
+        for guard in found:
+            if guard.valid and event.kind == "shell" and approved(event.command, guard.name):
+                events.record("override", agent, event.command, guard=guard.name, cwd=event.cwd,
+                              session=event.session)
+    if not denials:
+        if dry_run:
+            print("allow")
+        return 0
+    name, message = denials[0]
+    if dry_run:
+        print(f"would block ({name}): {message}")
+        return 0
+    events.record("blocked", agent, f"{event.tool}: {event.command or ' '.join(event.paths)}", guard=name,
+                  cwd=event.cwd, session=event.session)
+    print(f"Blocked by Steward guard '{name}': {message}", file=sys.stderr)
+    return BLOCK
+
+
+def after_tool(agent: str, event, dry_run: bool) -> int:
+    if event.kind == "question" and not dry_run:
+        decisions.record_answer(agent, event.session, event.tool_input, event.tool_output)
+    if agent == "cursor" and event.kind == "shell" and isinstance(event.tool_output, str):
+        try:
+            code = json.loads(event.tool_output).get("exitCode")
+        except (ValueError, AttributeError):
+            code = None
+        if code not in (None, 0) and not dry_run:
+            events.record("tool-failed", agent, f"exit {code}: {event.command}", cwd=event.cwd,
+                          session=event.session)
+    return 0
+
+
+def tool_failed(agent: str, event, dry_run: bool) -> int:
+    error = str(event.raw.get("error_message") or event.raw.get("error") or "")
+    if error.startswith("Hook blocked") or dry_run:
+        return 0
+    events.record("tool-failed", agent, f"{event.tool}: {event.command or ' '.join(event.paths)} -> {error}",
+                  cwd=event.cwd, session=event.session)
+    return 0
+
+
+def prompt(agent: str, event, dry_run: bool) -> int:
+    if event.prompt and CORRECTION.search(event.prompt[:400]) and not dry_run:
+        events.record("correction", agent, event.prompt, cwd=event.cwd, session=event.session)
+    return 0
+
+
+HANDLERS = {"session-start": session_start, "prompt": prompt, "before-tool": before_tool,
+            "after-tool": after_tool, "tool-failed": tool_failed, "session-end": lambda a, e, d: 0}
+
+
+def main(args: list[str]) -> int:
+    dry_run = "--dry-run" in args
+    args = [a for a in args if a != "--dry-run"]
+    if len(args) != 3 or args[0] != "--agent" or args[1] not in AGENTS or args[2] not in EVENTS:
+        print("steward hook: usage: steward hook --agent claude-code|codex|cursor <event> [--dry-run]",
+              file=sys.stderr)
+        return 1
+    agent, name = args[1], args[2]
+    try:
+        event = parse(agent, name, sys.stdin.read())
+        return HANDLERS[name](agent, event, dry_run)
+    except Exception as error:
+        try:
+            events.record("hook-error", agent, f"{name}: {type(error).__name__}: {error}")
+        except Exception:
+            pass
+        print(f"steward hook: internal error, allowing: {type(error).__name__}", file=sys.stderr)
+        return 1
+

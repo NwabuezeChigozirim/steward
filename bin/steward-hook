@@ -1,0 +1,15 @@
+#!/usr/bin/env python3
+"""What the agents' hook settings run. Bypasses the command dispatcher, whose usage errors exit 2,
+because exit 2 means "block" to every agent. Only a guard's denial may exit 2."""
+import sys
+from pathlib import Path
+
+try:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+    from steward.hookrun import main
+
+    code = main(sys.argv[1:])
+except BaseException as error:  # noqa: BLE001 - fail open on anything
+    print(f"steward-hook: internal error, allowing: {type(error).__name__}", file=sys.stderr)
+    code = 1
+sys.exit(code if code in (0, 1, 2) else 1)

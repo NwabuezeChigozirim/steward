@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+# @command  decisions
+# @summary  Show kept decisions, recent answers, or keep an answered question as a decision
+# @writes   yes
+# @risk     low
+#
+# Usage: steward decisions [list] [--all] [--json]
+#        steward decisions show <D-id> [--json]
+#        steward decisions answers [--json]
+#        steward decisions keep <A-id> [--question N] [--chosen "<label>"] [--replaces <D-id>]
+#                               [--note "<why>"] [--machine | --project NAME] [--dry-run]
+#
+# Every answered question is in the answer log for 30 days (answers). Keep one
+# only when a future agent would otherwise redo, reverse or re-ask it. Keeping a
+# decision that replaces another marks the old one replaced.
+import argparse
+import json
+import sys
+
+from steward import EXIT_FAILED, EXIT_USAGE, decisions, todos
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward decisions: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def parser() -> Parser:
+    top = Parser(prog="steward decisions", add_help=False)
+    actions = top.add_subparsers(dest="action", parser_class=Parser)
+    listing = actions.add_parser("list", add_help=False)
+    listing.add_argument("--all", action="store_true")
+    listing.add_argument("--json", action="store_true")
+    show = actions.add_parser("show", add_help=False)
+    show.add_argument("id")
+    show.add_argument("--json", action="store_true")
+    answers = actions.add_parser("answers", add_help=False)
+    answers.add_argument("--json", action="store_true")
+    keep = actions.add_parser("keep", add_help=False)
+    keep.add_argument("answer_id")
+    keep.add_argument("--question", type=int)
+    keep.add_argument("--chosen")
+    keep.add_argument("--replaces")
+    keep.add_argument("--note", default="")
+    where = keep.add_mutually_exclusive_group()
+    where.add_argument("--machine", action="store_true")
+    where.add_argument("--project")
+    keep.add_argument("--dry-run", action="store_true")
+    return top
+
+
+def every_decision() -> tuple[list[tuple[decisions.Scope, dict]], list[str]]:
+    found, problems = [], []
+    for scope in decisions.all_scopes():
+        items, bad = decisions.scan(scope)
+        found += [(scope, item) for item in items]
+        problems += bad
+    return found, problems
+
+
+def keep(opts) -> int:
+    answer = decisions.load_answer(opts.answer_id)
+    questions = answer["questions"]
+    if not questions:
+        raise decisions.DecisionError(f"{opts.answer_id} recorded no questions")
+    if opts.question is None and len(questions) > 1:
+        raise decisions.DecisionError(f"{opts.answer_id} has {len(questions)} questions; choose one with --question N")
+    number = opts.question or 1
+    if not 1 <= number <= len(questions):
+        raise decisions.DecisionError(f"--question must be between 1 and {len(questions)}")
+    question = questions[number - 1]
+    chosen = opts.chosen or question["answer"]
+    if not chosen:
+        raise decisions.DecisionError("the answer log has no recorded choice for this question; give it with --chosen")
+    recommended = next((o["label"] for o in question["options"] if "(Recommended)" in o["label"]), None)
+    scope = decisions.scope_for(opts.project, opts.machine)
+    found, _ = every_decision()
+    replaced = None
+    if opts.replaces:
+        replaced = next(((s, d) for s, d in found if d["id"] == opts.replaces), None)
+        if replaced is None:
+            raise decisions.DecisionError(f"no kept decision {opts.replaces}")
+    data = {"id": decisions.new_decision_id(scope), "date": todos.today().isoformat(), "scope": scope.name,
+            "question": question["question"], "options": question["options"], "recommended": recommended,
+            "chosen": chosen, "notes": opts.note, "agent": answer["agent"], "answer_id": opts.answer_id,
+            "replaces": opts.replaces, "status": "current"}
+    if opts.dry_run:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return 0
+    path = decisions.write(data, scope, create=True)
+    if replaced:
+        old_scope, old = replaced
+        old["status"] = "replaced"
+        decisions.write(old, old_scope, create=False)
+    print(f"Kept {data['id']} ({scope.name}) at {path}: {data['chosen']}")
+    return 0
+
+
+def main(args: list[str]) -> int:
+    opts = parser().parse_args(args or ["list"])
+    action = opts.action or "list"
+    try:
+        if action == "keep":
+            return keep(opts)
+        if action == "answers":
+            recent = decisions.recent_answers()
+            if opts.json:
+                print(json.dumps(recent, indent=2, ensure_ascii=False))
+            for answer in [] if opts.json else recent:
+                for question in answer["questions"]:
+                    print(f"{answer['id']}  {question['question'][:70]}  ->  {question['answer'] or '(see response)'}")
+            if not recent and not opts.json:
+                print("No answers in the last 30 days.")
+            return 0
+        found, problems = every_decision()
+        if action == "show":
+            match = next((d for _, d in found if d["id"] == opts.id), None)
+            if match is None:
+                raise decisions.DecisionError(f"no kept decision {opts.id}")
+            print(json.dumps(match, indent=2, ensure_ascii=False) if opts.json else
+                  f"{match['id']} ({match['scope']}, {match['status']}, {match['date']})\n"
+                  f"Q: {match['question']}\nChosen: {match['chosen']}\nRecommended: {match['recommended']}\n"
+                  f"Notes: {match['notes'] or '-'}")
+            return 0
+        shown = [(s, d) for s, d in found if opts.all or d["status"] == "current"]
+        if getattr(opts, "json", False):
+            print(json.dumps([d for _, d in shown], indent=2, ensure_ascii=False))
+        else:
+            for scope, data in shown:
+                flag = "" if data["status"] == "current" else " (replaced)"
+                print(f"{data['id']}  {scope.name:<16} {data['question'][:60]}  ->  {data['chosen']}{flag}")
+            if not shown:
+                print("No kept decisions.")
+        for problem in problems:
+            print(f"steward decisions: skipped invalid file: {problem}", file=sys.stderr)
+        return EXIT_FAILED if problems else 0
+    except (decisions.DecisionError, todos.TodoError) as error:
+        print(f"steward decisions: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))
