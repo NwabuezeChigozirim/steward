@@ -1,0 +1,8 @@
+{
+  "_note": "Slash commands every agent plugin offers. Each runs one steward command; adapters render them in each agent's format.",
+  "commands": [
+    {"name": "todo", "summary": "Add, list or close to-dos", "run": "steward todo", "arguments": "list | add \"<title>\" | done <id> ..."},
+    {"name": "doctor", "summary": "Check the machine against Steward's rules", "run": "steward doctor", "arguments": "[<check>...]"},
+    {"name": "status", "summary": "Show live facts about this machine", "run": "steward status", "arguments": ""}
+  ]
+}

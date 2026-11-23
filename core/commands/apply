@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+# @command  apply
+# @summary  Bring the agents' setup in line with Steward: policy, hooks and plugins
+# @writes   yes
+# @risk     high
+#
+# Usage: steward apply --check | --dry-run [--keep <new-directory>] [--json]
+#
+# Renders both layers for every agent in agents.json (or the built-in default):
+# the enforcement layer (policy, hooks) for each agent's machine-level
+# locations, and a native plugin per agent. Validates what was rendered, using
+# the agent's own validator where one exists, then compares the enforcement
+# layer with the live files and reports whether each plugin is installed.
+#
+#   --check     exit 1 when anything differs from the live setup or fails validation
+#   --dry-run   the same report; exit 1 only when validation fails
+#   --keep DIR  keep the rendered tree in DIR, which must not exist yet
+#
+# Installing is not built yet: without --check or --dry-run this refuses.
+import argparse
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+from steward import EXIT_FAILED, EXIT_REFUSED, EXIT_USAGE, agents, paths, render
+from steward.config import ConfigError
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward apply: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def main(args: list[str]) -> int:
+    parser = Parser(prog="steward apply", add_help=False)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true")
+    mode.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--keep")
+    parser.add_argument("--json", action="store_true")
+    opts = parser.parse_args(args)
+
+    if not (opts.check or opts.dry_run):
+        print("steward apply: installing is not built yet. Run: steward apply --check", file=sys.stderr)
+        return EXIT_REFUSED
+    keep = Path(opts.keep) if opts.keep else None
+    if keep is not None and (keep.exists() or keep.is_symlink()):
+        print(f"steward apply: {keep} already exists; --keep needs a new directory", file=sys.stderr)
+        return EXIT_REFUSED
+
+    try:
+        config = agents.load()
+        context, artifacts = render.render_all(config)
+    except (ConfigError, ValueError, OSError) as error:
+        print(f"steward apply: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+    with tempfile.TemporaryDirectory(prefix="steward-apply-") as scratch:
+        root = keep if keep is not None else Path(scratch) / "staged"
+        render.write_tree(artifacts, root)
+        problems, notes = render.validate(root, artifacts)
+
+    states = []
+    for artifact in artifacts:
+        if artifact.target is not None:
+            state, detail = render.live_state(artifact)
+            states.append({"agent": artifact.agent, "target": artifact.target, "state": state, "detail": detail})
+    plugins = []
+    for agent in config.agents:
+        installed, where = render.load_adapter(agent).installed(context.admin_home)
+        plugins.append({"agent": agent, "installed": installed, "where": where})
+
+    differences = [s for s in states if s["state"] != "same"] + [p for p in plugins if not p["installed"]]
+    if opts.json:
+        print(json.dumps({"agents_config": config.source, "rendered_files": len(artifacts),
+                          "kept": str(keep) if keep else None, "validation": [
+                              {"subject": s, "problem": p} for s, p in problems], "validators": notes,
+                          "enforcement": states, "plugins": plugins}, indent=2))
+    else:
+        print(f"Rendered {len(artifacts)} files for {', '.join(config.agents)} from {config.source}.")
+        print(f"Kept in {keep}." if keep else "Staging removed; use --keep <dir> to inspect it.")
+        print("\nValidation")
+        if problems:
+            for subject, problem in problems:
+                print(f"  ! {subject}: {problem}")
+        else:
+            print("  every rendered file is well formed")
+        for note in notes:
+            print(f"  - {note}")
+        print("\nEnforcement layer")
+        width = max(len(s["target"]) for s in states)
+        for s in states:
+            detail = f"  ({s['detail']})" if s["detail"] else ""
+            print(f"  {s['agent']:<12} {s['target'].ljust(width)}  {s['state']}{detail}")
+        print("\nPlugins")
+        for p in plugins:
+            print(f"  {p['agent']:<12} steward plugin  {'installed' if p['installed'] else 'not installed'}"
+                  f"  ({p['where']})")
+        print(f"\n{len(differences)} differences from the live setup, {len(problems)} validation problems.")
+
+    if problems:
+        return EXIT_FAILED
+    return EXIT_FAILED if opts.check and differences else 0
+
+
+sys.exit(main(sys.argv[1:]))

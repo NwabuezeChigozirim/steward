@@ -1,0 +1,192 @@
+import json
+import os
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+
+from helpers import ROOT, Machine
+
+from steward import agents, render
+from steward.config import ConfigError
+
+
+class EnvironmentCase(unittest.TestCase):
+    """Points the library at a temporary machine repository and home."""
+
+    def setUp(self):
+        self.machine = Machine()
+        self.saved = {k: os.environ.get(k) for k in ("STEWARD_ETC", "STEWARD_ADMIN_HOME", "STEWARD_HOME")}
+        os.environ["STEWARD_ETC"] = str(self.machine.etc)
+        os.environ["STEWARD_ADMIN_HOME"] = str(self.machine.home)
+        os.environ.pop("STEWARD_HOME", None)
+
+    def tearDown(self):
+        for key, value in self.saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        self.machine.close()
+
+    def agents_json(self, data):
+        (self.machine.etc / "agents.json").write_text(json.dumps(data))
+
+
+class AgentsConfigTest(EnvironmentCase):
+    GOOD = {"agents": ["claude-code", "codex"], "skills": ["steward", "todo"], "review_agent": "codex",
+            "mcp": {"rea": {"command": "/usr/local/bin/rea"},
+                    "host-api": {"command": "/usr/local/bin/x", "args": ["--stdio"],
+                                 "secret_env": {"API_TOKEN": "host-api.token"}}}}
+
+    def test_default_without_file(self):
+        config = agents.load()
+        self.assertEqual(config.agents, ["claude-code", "codex", "cursor"])
+        self.assertEqual(config.skills, ["operator-decisions", "steward", "todo"])
+        self.assertIn("built-in default", config.source)
+
+    def test_valid_file(self):
+        self.agents_json(self.GOOD)
+        config = agents.load()
+        self.assertEqual([s.name for s in config.mcp], ["host-api", "rea"])
+        self.assertEqual(config.mcp[0].secret_env, {"API_TOKEN": "host-api.token"})
+
+    def test_rejections(self):
+        cases = [
+            ({"agents": ["claude-code", "vim"]}, "unknown names: vim"),
+            ({"agents": ["codex", "codex"]}, "twice"),
+            ({"skills": ["nope"]}, "unknown names: nope"),
+            ({"review_agent": "cursor"}, "review_agent"),
+            ({"mcp": {"rea": {"command": "rea"}}}, "absolute path"),
+            ({"mcp": {"rea": {"command": "/x", "env": {}}}}, "unknown keys: env"),
+            ({"mcp": {"rea": {"command": "/x", "secret_env": {"lower": "a"}}}}, "secret_env"),
+            ({"mcp": {"rea": {"command": "/x", "secret_env": {"TOKEN": "../a"}}}}, "secret_env"),
+            ({"extra": 1}, "unknown keys: extra"),
+        ]
+        for change, fragment in cases:
+            self.agents_json({**self.GOOD, **change})
+            with self.assertRaisesRegex(ConfigError, fragment, msg=str(change)):
+                agents.load()
+        self.agents_json({k: v for k, v in self.GOOD.items() if k != "mcp"})
+        with self.assertRaisesRegex(ConfigError, "missing keys: mcp"):
+            agents.load()
+
+
+class RenderTest(EnvironmentCase):
+    def render(self):
+        return render.render_all(agents.load())
+
+    def by_target(self, artifacts):
+        return {a.target: a for a in artifacts if a.target}
+
+    def test_enforcement_targets(self):
+        context, artifacts = self.render()
+        targets = self.by_target(artifacts)
+        home = str(self.machine.home)
+        self.assertEqual(sorted(targets), sorted([
+            "/var/lib/steward/AGENTS.md", "/etc/claude-code/CLAUDE.md",
+            "/etc/claude-code/managed-settings.d/50-steward.json", f"{home}/.codex/AGENTS.md",
+            "/etc/codex/hooks.json", "/etc/codex/requirements.toml", "/AGENTS.md",
+            f"{home}/.cursor/rules/00-steward.mdc", "/etc/cursor/hooks.json"]))
+        policy = (ROOT / "core" / "policy.md").read_text()
+        self.assertEqual(targets["/var/lib/steward/AGENTS.md"].content, policy)
+        self.assertIn(policy, targets[f"{home}/.cursor/rules/00-steward.mdc"].content)
+        self.assertEqual(targets["/etc/claude-code/CLAUDE.md"].content, "@/var/lib/steward/AGENTS.md\n")
+        self.assertEqual(targets["/AGENTS.md"].link, "/var/lib/steward/AGENTS.md")
+
+    def test_hook_shapes(self):
+        context, artifacts = self.render()
+        targets = self.by_target(artifacts)
+        claude = json.loads(targets["/etc/claude-code/managed-settings.d/50-steward.json"].content)["hooks"]
+        self.assertEqual(claude["PreToolUse"][0]["matcher"], "*")
+        self.assertTrue(claude["PreToolUse"][0]["hooks"][0]["command"].endswith("hook --agent claude-code before-tool"))
+        self.assertNotIn("matcher", claude["SessionStart"][0])
+        codex = json.loads(targets["/etc/codex/hooks.json"].content)["hooks"]
+        self.assertEqual(set(codex), {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SessionEnd"})
+        self.assertEqual(tomllib.loads(targets["/etc/codex/requirements.toml"].content), {"features": {"hooks": True}})
+        cursor = json.loads(targets["/etc/cursor/hooks.json"].content)
+        self.assertEqual(cursor["version"], 1)
+        self.assertTrue(cursor["hooks"]["preToolUse"][0]["command"].endswith("hook --agent cursor before-tool"))
+
+    def test_plugins(self):
+        _, artifacts = self.render()
+        staged = {a.staged for a in artifacts}
+        for skill in ("steward", "todo", "operator-decisions"):
+            for plugin in ("plugins/claude-code/steward", "plugins/codex/steward", "plugins/cursor/steward"):
+                self.assertIn(f"{plugin}/skills/{skill}/SKILL.md", staged)
+        for command in ("todo", "doctor", "status"):
+            self.assertIn(f"plugins/claude-code/steward/commands/{command}.md", staged)
+            self.assertIn(f"plugins/cursor/steward/commands/{command}.md", staged)
+        codex_skills = sorted(s.split("/")[4] for s in staged if s.startswith("plugins/codex/steward/skills/"))
+        self.assertEqual(codex_skills, ["doctor", "operator-decisions", "status", "steward", "todo"])
+
+    def test_mcp_uses_launcher_and_never_secret_values(self):
+        self.agents_json({**AgentsConfigTest.GOOD, "agents": ["claude-code", "codex", "cursor"]})
+        _, artifacts = self.render()
+        mcp_files = [a for a in artifacts if a.staged.endswith(("mcp.json", ".mcp.json"))]
+        self.assertEqual(len(mcp_files), 3)
+        for artifact in mcp_files:
+            servers = json.loads(artifact.content)["mcpServers"]
+            self.assertEqual(servers["host-api"]["args"], ["mcp-run", "host-api"])
+            self.assertNotIn("API_TOKEN", artifact.content)
+            self.assertNotIn("host-api.token", artifact.content)
+
+    def test_validation_catches_broken_files(self):
+        _, artifacts = self.render()
+        for artifact in artifacts:
+            if artifact.staged == "plugins/cursor/steward/skills/todo/SKILL.md":
+                artifact.content = artifact.content.replace("name: todo", "name: other")
+            if artifact.staged == "enforcement/codex/etc/codex/hooks.json":
+                artifact.content = "{not json"
+        with tempfile.TemporaryDirectory() as scratch:
+            render.write_tree(artifacts, Path(scratch))
+            problems, _ = render.validate(Path(scratch), artifacts)
+        subjects = {s for s, _ in problems}
+        self.assertIn("plugins/cursor/steward/skills/todo/SKILL.md", subjects)
+        self.assertIn("enforcement/codex/etc/codex/hooks.json", subjects)
+
+    def test_core_skills_are_portable(self):
+        _, artifacts = self.render()
+        with tempfile.TemporaryDirectory() as scratch:
+            render.write_tree(artifacts, Path(scratch))
+            problems, notes = render.validate(Path(scratch), artifacts)
+        self.assertEqual(problems, [])
+        self.assertTrue(any("no plugin validator" in n for n in notes))
+
+
+class ApplyCommandTest(unittest.TestCase):
+    def setUp(self):
+        self.machine = Machine()
+
+    def tearDown(self):
+        self.machine.close()
+
+    def test_refuses_to_install(self):
+        result = self.machine.run("apply")
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("not built yet", result.stderr)
+
+    def test_check_reports_and_keep_writes_tree(self):
+        keep = self.machine.home / "staged"
+        result = self.machine.run("apply", "--check", "--keep", str(keep), "--json")
+        data = json.loads(result.stdout)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(data["validation"], [])
+        self.assertTrue((keep / "plugins" / "codex" / "steward" / "plugin.json").is_file())
+        self.assertTrue((keep / "enforcement" / "cursor" / "AGENTS.md").is_symlink())
+        states = {s["target"]: s["state"] for s in data["enforcement"]}
+        self.assertEqual(states[f"{self.machine.home}/.codex/AGENTS.md"], "missing")
+        self.assertEqual(self.machine.run("apply", "--check", "--keep", str(keep)).returncode, 3)
+
+    def test_dry_run_passes_when_only_drift(self):
+        self.assertEqual(self.machine.run("apply", "--dry-run").returncode, 0)
+
+    def test_invalid_agents_json_fails(self):
+        (self.machine.etc / "agents.json").write_text('{"agents": []}')
+        result = self.machine.run("apply", "--check")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("agents.json", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

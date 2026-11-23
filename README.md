@@ -2,7 +2,7 @@
 
 Steward turns a Linux server into a machine that AI agents (Claude Code, Codex, Cursor) run on the operator's behalf. The operator gives instructions; the agents do the work inside an environment that enforces the rules, offers tested commands for repeatable work, and turns repeated mistakes into new rules.
 
-Status: build steps 1–3 of 9 done: the CLI skeleton (`help`, `new-command`, header validation), the read-only `status` and `doctor` with seven checks, and `steward todo`. See `docs/design.md`, section 13.
+Status: build steps 1–4 of 9 done: the CLI skeleton (`help`, `new-command`, header validation), the read-only `status` and `doctor` with eight checks, `steward todo`, and `steward apply --check`, which renders each agent's policy, hooks and native plugin and reports drift without installing anything. See `docs/design.md`, section 13.
 
 ## Documents
 
@@ -23,6 +23,7 @@ bin/steward help new command
 sudo bin/steward status      # live facts; some need root
 sudo bin/steward doctor      # read-only checks; exit 1 when something is wrong
 bin/steward todo --help      # to-dos for the machine or a project
+sudo bin/steward apply --check --keep /tmp/staged   # what Steward would install for each agent
 STEWARD_ETC=/tmp/example-etc bin/steward new command show-ports --summary "List listening ports" --writes no --risk low --dry-run
 ```
 

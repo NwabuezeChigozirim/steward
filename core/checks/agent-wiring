@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+# @check    agent-wiring
+# @summary  Every agent's policy, hooks and plugin match what Steward generates
+#
+# Renders the enforcement layer and the plugins for the agents in agents.json,
+# compares the enforcement layer with the live files, and checks that each
+# agent's steward plugin is installed. Some files can only be read as root.
+import sys
+import tempfile
+from pathlib import Path
+
+from steward import agents, render
+from steward.checks import finding, skip
+from steward.config import ConfigError
+
+try:
+    config = agents.load()
+    context, artifacts = render.render_all(config)
+except (ConfigError, ValueError, OSError) as error:
+    finding("agents.json", str(error), "Fix agents.json or the framework files it names")
+    sys.exit(1)
+
+failed = False
+with tempfile.TemporaryDirectory(prefix="steward-wiring-") as scratch:
+    root = Path(scratch) / "staged"
+    render.write_tree(artifacts, root)
+    problems, _ = render.validate(root, artifacts)
+for subject, problem in problems:
+    failed = True
+    finding(subject, f"generated file is invalid: {problem}", "Fix the adapter or core file that produces it")
+
+unknown = 0
+for artifact in artifacts:
+    if artifact.target is None:
+        continue
+    state, detail = render.live_state(artifact)
+    if state == "unknown":
+        unknown += 1
+    elif state != "same":
+        failed = True
+        finding(artifact.target, f"{state}{': ' + detail if detail else ''} ({artifact.agent})",
+                "Run steward apply --check for details; steward apply installs it once installing is built")
+for agent in config.agents:
+    installed, where = render.load_adapter(agent).installed(context.admin_home)
+    if not installed and "unreadable" not in where:
+        failed = True
+        finding(f"{agent} plugin", f"the steward plugin is not installed ({where})",
+                "Run steward apply --check for details; steward apply installs it once installing is built")
+if not failed and unknown:
+    skip(f"{unknown} agent files can only be read as root")
+sys.exit(1 if failed else 0)
