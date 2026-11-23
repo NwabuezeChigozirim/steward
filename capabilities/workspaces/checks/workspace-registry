@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+# @check    workspace-registry
+# @summary  Every workspace is a registered project with Git, a remote and no stale work
+#
+# Each folder in the workspace root has .steward/project.json (or is listed
+# under ignore with a reason). Active projects are Git repositories, have a
+# remote unless they say why not, and have no uncommitted or unpushed work
+# older than stale_days.
+import sys
+
+from steward import paths
+from steward import workspaces as ws
+from steward.checks import finding, skip
+from steward.config import ConfigError
+
+try:
+    config = ws.settings()
+except ConfigError as error:
+    finding(str(paths.config_file("workspaces")), str(error), "Fix the file")
+    sys.exit(1)
+if not paths.workspaces_root().is_dir():
+    skip(f"{paths.workspaces_root()} does not exist")
+problems = ws.registry_problems(config)
+for subject, problem, fix in problems:
+    finding(subject, problem, fix)
+sys.exit(1 if problems else 0)

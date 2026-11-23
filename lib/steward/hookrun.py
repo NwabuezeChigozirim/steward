@@ -19,7 +19,7 @@ CORRECTION = re.compile(
     r"\bi (told|said|asked) you\b|\bwhy (did|are) you\b|\byou (shouldn'?t|didn'?t|should not)\b)")
 
 
-def todo_summary() -> str:
+def todo_summary(cwd: str = "") -> str:
     parts = []
     open_items, due = 0, 0
     for scope in todos.all_scopes():
@@ -49,6 +49,23 @@ def todo_summary() -> str:
                 parts.append(f"{len(expired)} exposures past their until date: steward exposure status")
         except Exception:
             parts.append("exposure.json is invalid: steward exposure status")
+    if "workspaces" in paths.enabled_capabilities() and cwd:
+        from pathlib import Path
+        from steward import workspaces
+        try:
+            relative = Path(cwd).resolve().relative_to(paths.workspaces_root().resolve())
+            project = paths.workspaces_root() / relative.parts[0]
+            config = workspaces.settings()
+            state = workspaces.git_state(project)
+            notes = []
+            if (state.get("uncommitted_days") or 0) > config["stale_days"]:
+                notes.append(f"uncommitted work {int(state['uncommitted_days'])} days old")
+            if (state.get("unpushed_days") or 0) > config["stale_days"]:
+                notes.append(f"{state['unpushed']} commits unpushed for {int(state['unpushed_days'])} days")
+            if notes:
+                parts.append(f"this project ({project.name}) has " + " and ".join(notes))
+        except (ValueError, IndexError, OSError, Exception):
+            pass
     if "access" in paths.enabled_capabilities():
         from steward import access
         new_sources = len(access.load_seen().get("unacknowledged", []))
@@ -64,7 +81,7 @@ def session_start(agent: str, event, dry_run: bool) -> int:
         if env_file:
             with open(env_file, "a", encoding="utf-8") as handle:
                 handle.write(f"export STEWARD_AGENT={agent}\n")
-    summary = todo_summary()
+    summary = todo_summary(event.cwd)
     if agent == "cursor":
         output = {"env": {"STEWARD_AGENT": agent}}
         if summary:

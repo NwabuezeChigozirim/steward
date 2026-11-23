@@ -1,0 +1,7 @@
+{
+  "_note": "Registered projects with Git and a remote, unprivileged ownership, stale-work alerts, archive and clean (D66-D68).",
+  "name": "workspaces",
+  "summary": "Registered projects with Git and remotes, owned by the workspace account, kept tidy",
+  "requires": [],
+  "settings": ["workspaces"]
+}

@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Install workspaces: the acl package when missing, and a default ACL on the workspace root so files created by
+root stay editable by the workspace account. Usage: install [--dry-run]"""
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import paths  # noqa: E402
+from steward import workspaces as ws  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+try:
+    config = ws.settings()
+except ConfigError as error:
+    print(f"workspaces: {error}", file=sys.stderr)
+    sys.exit(3)
+root, user = paths.workspaces_root(), config["user"]
+spec = f"u:{user}:rwX,g:{user}:rwX"
+if "--dry-run" in sys.argv[1:]:
+    if not shutil.which("setfacl"):
+        print("Would install the acl package from the system's signed apt repository")
+    print(f"Would set the default ACL {spec} on {root} and every folder below it")
+    sys.exit(0)
+if not root.is_dir():
+    print(f"workspaces: {root} does not exist", file=sys.stderr)
+    sys.exit(3)
+if not shutil.which("setfacl"):
+    subprocess.run(["apt-get", "install", "-y", "acl"], check=True, env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
+subprocess.run(["setfacl", "-R", "-d", "-m", spec, str(root)], check=True)
+acl = subprocess.run(["getfacl", "-p", str(root)], capture_output=True, text=True).stdout
+if f"default:user:{user}:rwx" not in acl:
+    print("workspaces: the default ACL did not take", file=sys.stderr)
+    sys.exit(1)
+print(f"Installed workspaces: default ACL for {user} on {root}. Existing files: steward project fix-ownership <name>.")

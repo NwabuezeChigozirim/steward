@@ -1,0 +1,4 @@
+#!/usr/bin/env python3
+"""Uninstall workspaces. Leaves projects, files and ACLs as they are. Usage: uninstall [--dry-run]"""
+import sys
+print(("Would leave" if "--dry-run" in sys.argv[1:] else "Left") + " every project, file and ACL as it is.")

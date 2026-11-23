@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+# @command  project
+# @summary  Create, register, list, archive and tidy project workspaces
+# @writes   yes
+# @risk     medium
+#
+# Usage: steward project list [--json]
+#        steward project new <slug> --purpose "<what it is>" [--no-remote --remote-why "<why>"] [--dry-run]
+#        steward project register <slug> --purpose "<...>" [--no-remote --remote-why "<why>"] [--archived]
+#        steward project remote <slug> [--dry-run]
+#        steward project sizes
+#        steward project clean <slug> [--confirm]
+#        steward project fix-ownership <slug> [--dry-run]
+#        steward project archive <slug> --operator-approved "<what they said>" [--keep] [--dry-run]
+#
+# new creates the folder owned by the workspace account, with Git, a README,
+# a .gitignore, an AGENTS.md pointing to Steward, .steward/project.json, a
+# first commit, and a private GitHub repository (unless --no-remote). clean
+# lists rebuildable caches (node_modules, .next, target, ...) with sizes and
+# deletes them only with --confirm. archive writes a checksummed tarball to the
+# backup directory, then removes the workspace unless --keep.
+import argparse
+import hashlib
+import json
+import os
+import pwd
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path
+
+from steward import EXIT_FAILED, EXIT_REFUSED, EXIT_USAGE, events, paths, todos
+from steward import workspaces as ws
+from steward.config import ConfigError
+
+SAFE_GIT = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"}
+README = "# {slug}\n\n{purpose}\n\n## Develop\n\nDescribe how to run, test and build this project here.\n"
+AGENTS = ("# {slug}\n\nThis project lives on a machine run by Steward. Machine rules come first: run "
+          "`steward help` and follow the machine policy.\n\nProject conventions go below.\n")
+GITIGNORE = "node_modules/\n.next/\ntarget/\ndist/\n__pycache__/\n.pytest_cache/\n.env\n.env.*\n!.env.example\n"
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward project: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def as_user(user: str, argv: list[str], cwd: Path) -> subprocess.CompletedProcess:
+    prefix = ["runuser", "-u", user, "--"] if os.geteuid() == 0 and pwd.getpwuid(os.geteuid()).pw_name != user else []
+    return subprocess.run([*prefix, *argv], cwd=cwd, capture_output=True, text=True, timeout=120)
+
+
+def chown_tree(folder: Path, user: str) -> None:
+    if os.geteuid() == 0:
+        subprocess.run(["chown", "-R", f"{user}:{user}", str(folder)], check=True)
+
+
+def create_remote(folder: Path, slug: str, config: dict) -> str:
+    name = f"{config['github_owner']}/{slug}" if config["github_owner"] else slug
+    result = subprocess.run(["gh", "repo", "create", name, "--private", "--source", str(folder), "--push"],
+                            capture_output=True, text=True, timeout=180, env={**os.environ, **SAFE_GIT})
+    if result.returncode != 0:
+        raise ConfigError(f"gh repo create failed: {(result.stderr or result.stdout).strip()[-300:]}")
+    return name
+
+
+def project_data(slug: str, opts) -> dict:
+    return {"name": slug, "purpose": opts.purpose, "status": "archived" if getattr(opts, "archived", False) else "active",
+            "owner": "operator", "remote_required": not opts.no_remote, "remote_why": opts.remote_why}
+
+
+def main(args: list[str]) -> int:
+    parser = Parser(prog="steward project", add_help=False)
+    actions = parser.add_subparsers(dest="action", required=True, parser_class=Parser)
+    actions.add_parser("list", add_help=False).add_argument("--json", action="store_true")
+    for name in ("new", "register"):
+        sub = actions.add_parser(name, add_help=False)
+        sub.add_argument("slug")
+        sub.add_argument("--purpose", required=True)
+        sub.add_argument("--no-remote", action="store_true")
+        sub.add_argument("--remote-why")
+        if name == "new":
+            sub.add_argument("--dry-run", action="store_true")
+        else:
+            sub.add_argument("--archived", action="store_true")
+    remote = actions.add_parser("remote", add_help=False)
+    remote.add_argument("slug")
+    remote.add_argument("--dry-run", action="store_true")
+    actions.add_parser("sizes", add_help=False)
+    clean = actions.add_parser("clean", add_help=False)
+    clean.add_argument("slug")
+    clean.add_argument("--confirm", action="store_true")
+    fix = actions.add_parser("fix-ownership", add_help=False)
+    fix.add_argument("slug")
+    fix.add_argument("--dry-run", action="store_true")
+    archive = actions.add_parser("archive", add_help=False)
+    archive.add_argument("slug")
+    archive.add_argument("--operator-approved", required=True)
+    archive.add_argument("--keep", action="store_true")
+    archive.add_argument("--dry-run", action="store_true")
+    opts = parser.parse_args(args)
+
+    try:
+        config = ws.settings()
+        root = paths.workspaces_root()
+        folder = root / opts.slug if hasattr(opts, "slug") else None
+        if folder is not None and (not ws.SLUG.match(opts.slug) or folder.parent != root):
+            raise ConfigError("a project slug is lowercase letters, digits, dots, dashes or underscores")
+        if opts.action in ("new", "register") and opts.no_remote and not (opts.remote_why or "").strip():
+            raise ConfigError("--no-remote needs --remote-why: the only copy would be on this machine")
+
+        if opts.action == "list":
+            rows = []
+            for item in ws.folders():
+                row = {"name": item.name, "registered": ws.project_file(item).is_file()}
+                if row["registered"]:
+                    try:
+                        row.update(ws.load_project(item))
+                    except ConfigError as error:
+                        row["problem"] = str(error)
+                row.update(ws.git_state(item))
+                rows.append(row)
+            if opts.json:
+                print(json.dumps(rows, indent=2, default=str))
+            else:
+                for row in rows:
+                    flags = []
+                    if not row["registered"]:
+                        flags.append("unregistered")
+                    if not row.get("git"):
+                        flags.append("no git")
+                    elif not row.get("remotes"):
+                        flags.append("no remote")
+                    if row.get("uncommitted_days") is not None:
+                        flags.append(f"uncommitted {int(row['uncommitted_days'])}d")
+                    if row.get("unpushed"):
+                        flags.append(f"{row['unpushed']} unpushed")
+                    print(f"  {row.get('status', '?'):<9} {row['name']:<36} {', '.join(flags)}")
+            return 0
+
+        if opts.action == "new":
+            if folder.exists():
+                raise ConfigError(f"{folder} already exists; use steward project register")
+            if opts.dry_run:
+                print(f"Would create {folder} owned by {config['user']} with Git, README.md, .gitignore, AGENTS.md, "
+                      ".steward/project.json and a first commit" +
+                      ("" if opts.no_remote else f", then a private GitHub repository "
+                       f"{(config['github_owner'] + '/') if config['github_owner'] else ''}{opts.slug}"))
+                return 0
+            folder.mkdir(mode=0o755)
+            (folder / "README.md").write_text(README.format(slug=opts.slug, purpose=opts.purpose))
+            (folder / "AGENTS.md").write_text(AGENTS.format(slug=opts.slug))
+            (folder / ".gitignore").write_text(GITIGNORE)
+            ws.write_project(folder, project_data(opts.slug, opts), config["user"])
+            chown_tree(folder, config["user"])
+            for argv in (["git", "init", "-q", "-b", "main"], ["git", "add", "-A"],
+                         ["git", "commit", "-q", "-m", f"Start {opts.slug}"]):
+                result = as_user(config["user"], argv, folder)
+                if result.returncode != 0:
+                    raise ConfigError(f"{' '.join(argv)} failed: {result.stderr.strip()[-300:]}")
+            message = f"Created {folder}."
+            if not opts.no_remote:
+                message += f" Private repository: {create_remote(folder, opts.slug, config)}."
+                chown_tree(folder, config["user"])
+            print(message)
+            return 0
+
+        if not folder.is_dir():
+            raise ConfigError(f"no project folder {folder}")
+
+        if opts.action == "register":
+            if ws.project_file(folder).exists():
+                raise ConfigError(f"{folder.name} is already registered")
+            ws.write_project(folder, project_data(opts.slug, opts), config["user"])
+            print(f"Registered {folder.name}.")
+            return 0
+
+        if opts.action == "remote":
+            if ws.git_state(folder).get("remotes"):
+                raise ConfigError(f"{folder.name} already has a remote")
+            if opts.dry_run:
+                print(f"Would create a private GitHub repository for {folder.name} and push")
+                return 0
+            print(f"Created and pushed {create_remote(folder, opts.slug, config)}.")
+            chown_tree(folder, config["user"])
+            return 0
+
+        if opts.action == "sizes":
+            for item in sorted(ws.folders(), key=lambda p: -ws.size(p)):
+                cache = sum(ws.size(c) for c in ws.caches(item, config["cache_dirs"]))
+                print(f"  {ws.human(ws.size(item)):>10}  {item.name:<36} caches {ws.human(cache)}")
+            return 0
+
+        if opts.action == "clean":
+            found = [(c, ws.size(c)) for c in ws.caches(folder, config["cache_dirs"])]
+            for path, bytes_ in found:
+                print(f"  {ws.human(bytes_):>10}  {path}")
+            total = sum(b for _, b in found)
+            if not opts.confirm:
+                print(f"{len(found)} cache folders, {ws.human(total)}. Rebuildable; delete with --confirm.")
+                return 0
+            for path, _ in found:
+                shutil.rmtree(path)
+            print(f"Deleted {len(found)} cache folders, {ws.human(total)}.")
+            return 0
+
+        if opts.action == "fix-ownership":
+            others = ws.owned_by_others(folder, config["user"])
+            print(f"{len(others)} files or folders in {folder.name} are not owned by {config['user']}.")
+            if opts.dry_run or not others:
+                return 0
+            if os.geteuid() != 0:
+                raise ConfigError("fixing ownership needs root")
+            chown_tree(folder, config["user"])
+            print(f"Gave {folder.name} to {config['user']}.")
+            return 0
+
+        if opts.action == "archive":
+            stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+            target = paths.backups_root() / "projects" / f"{folder.name}-{stamp}.tar.gz"
+            if opts.dry_run:
+                print(f"Would write {target} (and .sha256), verify it" + ("" if opts.keep else f", then remove {folder}"))
+                return 0
+            target.parent.mkdir(parents=True, exist_ok=True)
+            os.chmod(target.parent, 0o700)
+            with tarfile.open(target, "w:gz") as archive_file:
+                archive_file.add(folder, arcname=folder.name)
+            os.chmod(target, 0o600)
+            digest = hashlib.sha256(target.read_bytes()).hexdigest()
+            Path(str(target) + ".sha256").write_text(f"{digest}  {target.name}\n")
+            with tarfile.open(target, "r:gz") as check:
+                if not any(m.name == folder.name for m in check.getmembers()):
+                    raise ConfigError("the archive does not contain the project; nothing was removed")
+            events.record_anywhere("manual", todos.current_agent(), f"archived project {folder.name} to {target}; "
+                                   f"operator approval: {opts.operator_approved}")
+            if not opts.keep:
+                shutil.rmtree(folder)
+            print(f"Archived {folder.name} to {target} (sha256 {digest[:16]}...)" +
+                  ("" if opts.keep else "; workspace removed."))
+            return 0
+    except (ConfigError, OSError, subprocess.SubprocessError) as error:
+        print(f"steward project: {error}", file=sys.stderr)
+        return EXIT_FAILED
+    return EXIT_USAGE
+
+
+sys.exit(main(sys.argv[1:]))

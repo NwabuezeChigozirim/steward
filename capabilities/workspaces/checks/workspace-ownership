@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+# @check    workspace-ownership
+# @summary  Workspaces belong to the workspace account and keep its default ACL
+#
+# The workspace root carries a default ACL that keeps new files editable by the
+# workspace account, and no project holds files owned by another account.
+# Needs root and the acl tools.
+import os
+import shutil
+import subprocess
+import sys
+
+from steward import paths
+from steward import workspaces as ws
+from steward.checks import finding, skip
+from steward.config import ConfigError
+
+if os.geteuid() != 0:
+    skip("reading every file's owner needs root")
+try:
+    config = ws.settings()
+except ConfigError as error:
+    finding(str(paths.config_file("workspaces")), str(error), "Fix the file")
+    sys.exit(1)
+failed = False
+root = paths.workspaces_root()
+if not shutil.which("getfacl"):
+    failed = True
+    finding("acl", "the acl tools are not installed, so default ACLs cannot be set or checked",
+            "Run: steward capability enable workspaces (installs them)")
+else:
+    acl = subprocess.run(["getfacl", "-p", str(root)], capture_output=True, text=True).stdout
+    if f"default:user:{config['user']}:rwx" not in acl:
+        failed = True
+        finding(str(root), f"has no default ACL giving {config['user']} access to new files",
+                "Run: steward capability enable workspaces")
+for folder in ws.folders():
+    if folder.name in config["ignore"]:
+        continue
+    others = ws.owned_by_others(folder, config["user"], limit=1000)
+    if others:
+        failed = True
+        finding(str(folder), f"holds {len(others)}{'+' if len(others) >= 1000 else ''} files owned by another account",
+                f"Run: steward project fix-ownership {folder.name}")
+sys.exit(1 if failed else 0)
