@@ -1,6 +1,6 @@
 # Decisions
 
-The operator approved these decisions on 2026-11-23. D33–D35 settle the design's open questions and narrow D15 and D30. D36–D39 add native agent plugins and to-dos. They are the basis for the design in `design.md`, which the operator approved on 2026-11-23. Change one only with the operator's approval, and record the change here.
+The operator approved these decisions on 2026-11-23. D33–D35 settle the design's open questions and narrow D15 and D30. D36–D39 add native agent plugins and to-dos. D40–D44 add the operator-decision standard. They are the basis for the design in `design.md`, which the operator approved on 2026-11-23. Change one only with the operator's approval, and record the change here.
 
 "Operator" is the person who gives the agents their instructions. "Machine" is a server that Steward runs on.
 
@@ -92,3 +92,13 @@ The operator approved these decisions on 2026-11-23. D33–D35 settle the design
 | D37 | To-dos are stored as one JSON file per to-do, changed only through `steward todo`. A guard blocks direct edits and `doctor` validates every file. They replace the single backlog file. |
 | D38 | Machine-wide to-dos live in the machine repository; project to-dos live inside the project's own repository, in `.steward/todo/`. |
 | D39 | Reminders come as one line added at the start of every agent session, listing open and due to-dos. No reminder channel outside chat for now. A to-do stays context, not an instruction. |
+
+## K. Operator decisions
+
+| # | Decision |
+|---|---|
+| D40 | How agents ask the operator is enforced, not only taught: a guard on the agent's question tool rejects malformed questions, a hook records every answer, a `doctor` check validates kept decisions, and each agent's plugin carries the skill. |
+| D41 | Two tiers of record. Every answer goes to a temporary local answer log, deleted after 30 days. Only decisions that a future agent would otherwise redo, reverse or re-ask are kept permanently, so the register stays small (principle 8). |
+| D42 | Each option shows its pros, its cons, and how easy it is to undo. A recommended option comes first with its reason. An unclear answer is asked again, never guessed. |
+| D43 | Agents ask only for the operator's decisions: high or critical risk, hard to undo, money, credentials, scope, taste, or anything the operator said they want to decide. Otherwise they choose the sensible default and say so. |
+| D44 | Kept decisions are one JSON file each, with a generated register (`steward decisions`). This replaces D14's Markdown decision records. |

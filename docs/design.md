@@ -13,11 +13,12 @@ Sections:
 7. Enforcement: guards, checks, paved commands
 8. Agent adapters
 9. To-dos
-10. The mistake loop
-11. The core policy (draft text)
-12. Build order
-13. Moving the first machine onto Steward
-14. Open design questions
+10. Operator decisions
+11. The mistake loop
+12. The core policy (draft text)
+13. Build order
+14. Moving the first machine onto Steward
+15. Open design questions
 
 ## 1. Two repositories
 
@@ -55,7 +56,7 @@ steward/
   bin/steward                  # entry point: finds and runs commands
   lib/steward/                 # shared Python helpers (config, output, redaction, events)
   core/
-    policy.md                  # the short always-loaded policy (section 11)
+    policy.md                  # the short always-loaded policy (section 12)
     principles.md              # the 14 governing principles
     commands/                  # built-in commands: help, status, doctor, apply, ...
     checks/                    # built-in doctor checks (layout, wiring, secrets)
@@ -112,7 +113,8 @@ First capabilities, taken from what the first machine already does:
 | `artifact-delivery` | Publish files for the operator to download on another device | uses ingress and gate |
 | `device-testing` | Android test phone over Tailscale | none |
 | `backups` | Scheduled backups into the backup directory, with freshness checks | none |
-| `mistake-loop` | Logger, daily review, ledger, pull requests (section 10) | none |
+| `mistake-loop` | Logger, daily review, ledger, pull requests (section 11) | none |
+| `decisions` | How agents ask the operator; answer log and kept decisions (section 10) | none |
 
 Roles are lists of capabilities with default settings:
 
@@ -136,7 +138,7 @@ Roles are lists of capabilities with default settings:
   config/<capability>.json   # settings per capability: budgets, public ports, domains
   notes/              # one small file per topic, only what cannot be observed:
                       # why a choice was made, who owns what, things outside the machine
-  decisions/          # short decision records
+  decisions/          # kept decisions, one JSON file each (section 10)
   rules/              # this machine's own guards and checks from the mistake loop
   commands/           # this machine's own commands
   secrets.md          # index: secret name -> location; never a value
@@ -186,6 +188,7 @@ Built-in commands:
 | `steward mistake "<text>"` | Adds an entry to the mistake log by hand |
 | `steward rule list/disable <id>` | Lists rules from the mistake loop; switches one off |
 | `steward todo add/list/show/note/done/drop/snooze` | Manages to-dos (section 9) |
+| `steward decisions [keep <answer-id>]` | Shows kept decisions; keeps an answered question as a decision (section 10) |
 
 ## 7. Enforcement: guards, checks, paved commands
 
@@ -309,7 +312,37 @@ To-dos replace the single backlog file (D37–D39).
 
 **Unchanged rule.** A to-do is context, not an instruction. An agent never starts one on its own.
 
-## 10. The mistake loop
+## 10. Operator decisions
+
+How agents bring a decision to the operator, and which decisions are kept (D40–D44). Delivered by the `decisions` capability.
+
+**When to ask (D43).** Only when the decision is the operator's: high or critical risk, hard to undo, money, credentials, scope, taste such as naming, or anything the operator has said they want to decide. Otherwise the agent picks the sensible default, says what it chose, and carries on. When only one path is sensible, the agent states it instead of inventing alternatives.
+
+**How to ask (D42).** With the agent's own question tool where it has one, otherwise in a fixed text format. One to four related questions at a time, each with two to four real options. A recommended option comes first, marked "(Recommended)", with a one-line reason. Every option states its pros, its cons, and how easy it is to undo (`Undo: easy` or `Undo: hard`). "Other" is always possible. When an answer does not clearly match an option, the agent asks again and never guesses.
+
+**Enforcement (D40).**
+
+| Level | What |
+|---|---|
+| Guard | A hook on the agent's question tool rejects a malformed question: fewer than two options, an option without pros, cons or undo, a recommendation that is not first. The message names the rule. It checks structure, not honesty. |
+| Automatic answer log | A hook after each answer writes it to the answer log. No agent has to remember. |
+| Check | `decisions-valid` validates every decision record. |
+| Skill and policy | The skill in each agent's plugin teaches the format; the core policy states when to ask. |
+
+On Codex and Cursor the guard and the answer log work only if their question tools trigger hooks; this is confirmed in build step 5. Where they do not, those agents use the text format and the written rule.
+
+**Two tiers of record (D41).**
+
+| Tier | What | Where | Lifetime |
+|---|---|---|---|
+| Answer log | Every answered question: question, options, recommendation, choice, notes, agent, time. Redacted. | `/var/lib/steward/answers/`, root only, not in Git | Deleted after 30 days |
+| Decision record | Only a decision that a future agent would otherwise redo, reverse or re-ask | Machine repository `decisions/`, or the project's `.steward/decisions/`; one JSON file each | Until replaced |
+
+The agent keeps a decision with `steward decisions keep <answer-id>`. A record can name the record it replaces; replaced records leave the register and stay in Git history. `steward decisions` shows the current register. The answer log also feeds the mistake loop: a question asked again after it was answered is a mistake type.
+
+This replaces D14's Markdown decision records with JSON records and a generated register (D44).
+
+## 11. The mistake loop
 
 ```
 hook / doctor / steward mistake
@@ -340,7 +373,7 @@ Until the mistake loop goes live (step M5), the `self-merge` guard is the only t
 
 If a mistake type returns after its rule is installed, the review marks the rule broken and raises it first.
 
-## 11. The core policy (draft text)
+## 12. The core policy (draft text)
 
 This is the whole always-loaded policy. Capability policies add a few lines each when enabled.
 
@@ -375,6 +408,13 @@ then the project's AGENTS.md or CLAUDE.md, then your judgment. Lower levels may 
 - Record in the machine repository only what cannot be observed: why, intent, ownership. Commit and push.
 - Report what changed, what you verified, what you did not verify, and what is uncertain.
 
+## Asking the operator
+- Ask only when the decision is the operator's: high or critical risk, hard to undo, money, credentials, scope,
+  taste, or anything they said they want to decide. Otherwise choose the sensible default and say what you chose.
+- Give real options, the recommended one first with its reason, each with pros, cons and how easy it is to undo.
+  If the answer is unclear, ask again; never guess. Keep a decision (`steward decisions keep`) when a future agent
+  would otherwise redo, reverse or re-ask it.
+
 ## Learn
 - If you are doing by hand something that has been done before, propose a command: `steward new command`.
 - When the operator corrects you, log it: `steward mistake "<what went wrong>"`.
@@ -384,7 +424,7 @@ then the project's AGENTS.md or CLAUDE.md, then your judgment. Lower levels may 
 - Commits are authored by the operator. No agent attribution in commits, tags or pull requests.
 ```
 
-## 12. Build order
+## 13. Build order
 
 Read-only parts come first, so they are useful on the first machine with no risk.
 
@@ -392,15 +432,15 @@ Read-only parts come first, so they are useful on the first machine with no risk
 2. `status` and `doctor` with the first checks, read-only. Done.
 3. `steward todo` and the `todos-valid` check. Useful on its own, and the first slash command the plugins carry.
 4. Adapters with `apply --check` only: render both layers and the three plugins into a staging directory, validate them, and report how they differ from the agents' current setup, without installing anything.
-5. `steward hook`, the logger, the guards and the session hint, tested against recorded hook payloads from each agent.
+5. `steward hook`, the logger, the guards, the session hint and the answer log, tested against recorded hook payloads from each agent; `steward decisions`.
 6. Capabilities, ported from the first machine's scripts and runbooks.
 7. `steward review` and the pull-request flow.
 8. Install on a fresh machine and prove that `apply` and `doctor` pass from zero (D32).
-9. Move the first machine onto Steward (section 13).
+9. Move the first machine onto Steward (section 14).
 
 Each step ends in a state that can be checked, and each is reviewed before the next.
 
-## 13. Moving the first machine onto Steward
+## 14. Moving the first machine onto Steward
 
 Every step has a way back. Steps that change shared agent configuration or live services are done only when the operator asks for that step.
 
@@ -414,8 +454,9 @@ Every step has a way back. Steps that change shared agent configuration or live 
 | M5 | Set up the agents' own GitHub account and the protected rules repository (D33); turn on the guards, the `doctor` timer and the mistake loop | disable the timers and hooks |
 | M6 | Replace the full pstack install with the adapted parts (D27); reconcile its drift; the operator decides what happens to uncommitted changes left by other sessions | restore the pstack backup |
 
-## 14. Open design questions
+## 15. Open design questions
 
 1. **Machine-level places for Codex and Cursor.** Where each can hold the enforcement layer so a user cannot switch it off, and the exact Codex hook format. Confirmed in build steps 4 and 5.
 2. **The license** for the public release (MIT or Apache-2.0), decided before publication.
-3. **GitHub plan.** Whether protecting a private rules repository needs a paid plan, checked before step M5 (D33).
+3. **Question tools in Codex and Cursor.** Whether they trigger hooks, so the decision guard and answer log work there (build step 5).
+4. **GitHub plan.** Whether protecting a private rules repository needs a paid plan, checked before step M5 (D33).
