@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Install backups: a nightly timer that runs every job and thins old snapshots, bounded in CPU and memory.
+Needs restic and an initialised repository. Usage: install [--dry-run]"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import backups as bk  # noqa: E402
+from steward import paths  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
+STEWARD = paths.framework_root() / "bin" / "steward"
+try:
+    config = bk.settings()
+    bk.restic_binary()
+except ConfigError as error:
+    print(f"backups: {error}", file=sys.stderr)
+    sys.exit(3)
+files = {UNITS / "steward-backup.service": f"[Unit]\nDescription=Steward: back up data that code cannot rebuild\n"
+                                          f"After=docker.service\n\n[Service]\nType=oneshot\n"
+                                          f"ExecStart={STEWARD} backup run\nCPUQuota=100%\nMemoryMax=1G\nNice=10\n"
+                                          "IOSchedulingClass=idle\n",
+         UNITS / "steward-backup.timer": "[Unit]\nDescription=Steward: backups nightly\n\n[Timer]\n"
+                                         "OnCalendar=*-*-* 02:47\nRandomizedDelaySec=10m\nPersistent=true\n\n"
+                                         "[Install]\nWantedBy=timers.target\n"}
+if "--dry-run" in sys.argv[1:]:
+    print("Would write " + ", ".join(str(p) for p in files) + " and enable the timer")
+    sys.exit(0)
+if not (paths.secrets_root() / config["password_file"]).is_file():
+    print("backups: run steward backup init first", file=sys.stderr)
+    sys.exit(3)
+for path, content in files.items():
+    path.write_text(content)
+subprocess.run(["systemctl", "daemon-reload"], check=True)
+subprocess.run(["systemctl", "enable", "--now", "steward-backup.timer"], check=True)
+print("Installed backups: nightly at about 02:47.")

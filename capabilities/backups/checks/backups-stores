@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+# @check    backups-stores
+# @summary  Every database and volume has a backup job or a reason it can be rebuilt
+#
+# Git holds the code (D91); every database container and Docker volume is
+# either covered by a job in config/backups.json or declared rebuildable with a
+# reason. Jobs and entries that point at nothing are flagged for removal.
+import sys
+
+from steward import backups as bk
+from steward import live, paths
+from steward.checks import finding, skip
+from steward.config import ConfigError
+
+try:
+    config = bk.settings()
+    live.run(["docker", "ps", "-q"])
+    stores = bk.inventory()
+    problems = bk.coverage(config, stores)
+except ConfigError as error:
+    finding(str(paths.config_file("backups")), str(error), "Fix the file")
+    sys.exit(1)
+except live.Unavailable as error:
+    skip(str(error))
+for subject, problem, fix in problems:
+    finding(subject, problem, fix)
+sys.exit(1 if problems else 0)

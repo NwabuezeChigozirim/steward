@@ -181,6 +181,7 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | D76 | The engine is restic. Backups are encrypted so that two keys can open them: the operator's and a machine key in the secrets home, so the machine can restore itself and off-site copies are unreadable to anyone else. The restic repository password is tracked as a critical secret. |
 | D77 | The off-site target is chosen when backups are built; until then backups stay on the machine. A paid target needs the operator's approval. |
 | D78 | The scattered dumps and backup files are moved into the backup home or deleted after the operator approves each one, and `home-layout` keeps it that way. Not chosen: restore drills, freshness and integrity checks, and automatic snapshots before deploys and migrations. |
+| D91 | Git is the backup for code: every project is pushed to its remote, and dependencies, images and build output are never backed up, because reinstalling them is quicker and cleaner. The backup job covers only what cannot be rebuilt from code: databases, uploaded files and app state in volumes, secrets, and platform state. Every other store is declared `rebuildable` with a reason. Refines D75 (operator, 2026-11-25). Until the operator picks an off-site target, backups stay on the machine; the operator's key is encrypted with age to the operator's SSH public key and published only with the operator's approval. |
 
 ### tools
 

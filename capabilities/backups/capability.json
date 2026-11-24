@@ -1,0 +1,7 @@
+{
+  "_note": "Git is the backup for code; restic keeps only what code cannot rebuild (D75-D78, D91).",
+  "name": "backups",
+  "summary": "Encrypted backups of the data code cannot rebuild, with two keys and restores",
+  "requires": ["secrets"],
+  "settings": ["backups"]
+}

@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+# @check    backups-loose
+# @summary  No database dumps or backup files lie around outside the backup home
+#
+# Loose dumps hold data in the clear and are never thinned (D78). Each one is
+# moved into the backup home or deleted, one at a time, with the operator's OK.
+import sys
+
+from steward import backups as bk
+from steward import paths
+from steward.checks import finding
+
+found = bk.loose_files()
+for path in found[:20]:
+    finding(str(path), f"is a backup or dump outside {paths.backups_root()}",
+            f'Ask the operator, then: steward backup loose move|delete {path} --operator-approved "..."')
+if len(found) > 20:
+    finding(f"{len(found) - 20} more files", "are loose backups or dumps", "List them all with steward backup loose")
+sys.exit(1 if found else 0)

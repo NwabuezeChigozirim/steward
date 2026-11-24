@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+# @command  backup
+# @summary  Back up the data that code cannot rebuild, restore it, and tidy loose dumps
+# @writes   yes
+# @risk     high
+#
+# Usage: steward backup status
+#        steward backup stores
+#        steward backup init --operator-approved "<...>" [--dry-run]
+#        steward backup run [<job>...] [--dry-run]
+#        steward backup list [<job>]
+#        steward backup restore <job> --to <empty-dir> [--snapshot ID]
+#        steward backup operator-key --recipient <ssh-public-key-file> --operator-approved "<...>" [--dry-run]
+#        steward backup loose [move|delete <path> --operator-approved "<...>"]
+#
+# Git is the backup for code (D91); jobs in config/backups.json cover only the
+# databases, volumes and files that cannot be rebuilt. stores lists every
+# database and volume nobody declared. run takes a restic snapshot per job
+# (encrypted; the machine key lives in the secrets home), then thins old ones.
+# restore writes into an empty folder, never over live data. operator-key adds
+# a second key that opens the backups without this machine, encrypted with age
+# to the operator's SSH public key (D76). loose lists dumps and backup files
+# outside the backup home; each is moved or deleted only with approval (D78).
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from steward import EXIT_FAILED, EXIT_USAGE, events, paths, todos
+from steward import backups as bk
+from steward import secretsindex as index
+from steward.config import ConfigError
+
+STEWARD = str(paths.framework_root() / "bin" / "steward")
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward backup: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def parser() -> Parser:
+    top = Parser(prog="steward backup", add_help=False)
+    actions = top.add_subparsers(dest="action", required=True, parser_class=Parser)
+    actions.add_parser("status", add_help=False)
+    actions.add_parser("stores", add_help=False)
+    init = actions.add_parser("init", add_help=False)
+    init.add_argument("--operator-approved", required=True)
+    init.add_argument("--dry-run", action="store_true")
+    run = actions.add_parser("run", add_help=False)
+    run.add_argument("jobs", nargs="*")
+    run.add_argument("--dry-run", action="store_true")
+    listing = actions.add_parser("list", add_help=False)
+    listing.add_argument("job", nargs="?")
+    restore = actions.add_parser("restore", add_help=False)
+    restore.add_argument("job")
+    restore.add_argument("--to", required=True)
+    restore.add_argument("--snapshot", default="latest")
+    key = actions.add_parser("operator-key", add_help=False)
+    key.add_argument("--recipient", required=True)
+    key.add_argument("--operator-approved", required=True)
+    key.add_argument("--dry-run", action="store_true")
+    loose = actions.add_parser("loose", add_help=False)
+    loose.add_argument("what", nargs="?", choices=("move", "delete"))
+    loose.add_argument("path", nargs="?")
+    loose.add_argument("--operator-approved")
+    return top
+
+
+def when(snapshot: dict) -> str:
+    return snapshot["time"][:16].replace("T", " ")
+
+
+def status(config: dict) -> int:
+    print(f"  repository: {config['repository']}")
+    key = paths.secrets_root() / config["password_file"]
+    print(f"  machine key: {'present' if key.is_file() else 'MISSING (steward backup init)'}")
+    operator = paths.secrets_root() / "backup-operator-key.age"
+    print(f"  operator key: {'issued' if operator.is_file() else 'not issued (steward backup operator-key)'}")
+    if config["repository"].startswith("/"):
+        print("  off-site: none yet; the backups are only on this machine (D77)")
+    latest = {}
+    if key.is_file():
+        try:
+            for snapshot in bk.snapshots(config):
+                job = bk.tag(snapshot, "job:")
+                if job and (job not in latest or snapshot["time"] > latest[job]["time"]):
+                    latest[job] = snapshot
+        except ConfigError as error:
+            print(f"  snapshots: {error}")
+    for job in config["jobs"]:
+        print(f"  {job['name']:<24} {job['type']:<9} last: {when(latest[job['name']]) if job['name'] in latest else 'never'}")
+    if not config["jobs"]:
+        print("  No jobs yet: add them to config/backups.json (steward backup stores shows what needs one).")
+    return 0
+
+
+def init(config: dict, opts) -> int:
+    key = paths.secrets_root() / config["password_file"]
+    local = config["repository"].startswith("/")
+    if opts.dry_run:
+        print(("Would generate the machine key " + str(key) + " and track it as a secret; " if not key.is_file() else "")
+              + f"initialise the restic repository {config['repository']}")
+        return 0
+    if not key.is_file():
+        result = subprocess.run([STEWARD, "secret", "add", config["password_file"].removesuffix(".key"), "--kind", "file",
+                                 "--location", config["password_file"], "--used-by", "backups", "--generate",
+                                 "--length", "64", "--recovery", "Losing it loses the machine's access to its backups; "
+                                 "the operator's key still opens them. Rotate with restic key passwd.",
+                                 "--note", "critical: opens every backup"], capture_output=True, text=True)
+        if result.returncode != 0:
+            raise ConfigError(f"could not create the machine key: {result.stderr.strip()}")
+    if local:
+        Path(config["repository"]).mkdir(parents=True, exist_ok=True)
+        os.chmod(config["repository"], 0o700)
+    check = bk.restic(config, "cat", "config", timeout=300)
+    if check.returncode == 0:
+        print("The repository already exists and the machine key opens it.")
+        return 0
+    result = bk.restic(config, "init", timeout=600)
+    if result.returncode != 0:
+        raise ConfigError(f"restic init failed: {(result.stderr.strip().splitlines() or [''])[-1]}")
+    events.record_anywhere("manual", todos.current_agent(), f"backup repository initialised at {config['repository']}; "
+                           f"approval: {opts.operator_approved}")
+    print(f"Initialised {config['repository']}. Next: steward backup operator-key, then add jobs.")
+    return 0
+
+
+def run(config: dict, opts) -> int:
+    by_name = {j["name"]: j for j in config["jobs"]}
+    unknown = [n for n in opts.jobs if n not in by_name]
+    if unknown:
+        raise ConfigError(f"no job named {', '.join(unknown)}")
+    selected = [by_name[n] for n in opts.jobs] if opts.jobs else config["jobs"]
+    if not selected:
+        print("No backup jobs in config/backups.json.")
+        return 0
+    if opts.dry_run:
+        for job in selected:
+            for _, label, _ in bk.steps(job):
+                print(f"  {job['name']}: {label}")
+        if not opts.jobs:
+            print(f"  then keep {config['keep']['daily']} daily, {config['keep']['weekly']} weekly and "
+                  f"{config['keep']['monthly']} monthly snapshots per job")
+        return 0
+    failed = {}
+    for job in selected:
+        started = time.time()
+        problems = bk.run_job(config, job)
+        print(f"  {job['name']}: " + ("ok" if not problems else "FAILED: " + "; ".join(problems))
+              + f" ({time.time() - started:.0f}s)")
+        if problems:
+            failed[job["name"]] = problems
+    if not opts.jobs:
+        thinned = bk.forget(config)
+        if thinned.returncode != 0:
+            failed["forget"] = [(thinned.stderr.strip().splitlines() or ["failed"])[-1]]
+            print(f"  thinning old snapshots FAILED: {failed['forget'][0]}")
+    if failed:
+        events.record_anywhere("tool-failed", todos.current_agent(), "backup failed: " + ", ".join(failed))
+    return EXIT_FAILED if failed else 0
+
+
+def restore(config: dict, opts) -> int:
+    if opts.job not in {j["name"] for j in config["jobs"]}:
+        raise ConfigError(f"no job named {opts.job}")
+    target = Path(opts.to).resolve()
+    if target.exists() and any(target.iterdir()):
+        raise ConfigError(f"{target} is not empty; restore only into an empty folder, never over live data")
+    if opts.snapshot == "latest":
+        chosen = bk.latest_parts(config, opts.job)
+    else:
+        chosen = {bk.tag(s, "part:") or "all": s for s in bk.snapshots(config, opts.job)
+                  if s["id"].startswith(opts.snapshot) or s["short_id"] == opts.snapshot}
+    if not chosen:
+        raise ConfigError(f"no snapshot of {opts.job} matches {opts.snapshot}")
+    target.mkdir(parents=True, exist_ok=True)
+    os.chmod(target, 0o700)
+    for part, snapshot in sorted(chosen.items()):
+        result = bk.restic(config, "restore", snapshot["id"], "--target", str(target / part))
+        if result.returncode != 0:
+            raise ConfigError(f"restic restore of {part} failed: {(result.stderr.strip().splitlines() or [''])[-1]}")
+        print(f"  {part}: {snapshot['short_id']} from {when(snapshot)}")
+    print(f"Restored {opts.job} into {target}. Database dumps restore with psql or mysql inside the database "
+          "container.")
+    return 0
+
+
+def operator_key(config: dict, opts) -> int:
+    recipient = Path(opts.recipient)
+    line = recipient.read_text(encoding="utf-8").strip() if recipient.is_file() else ""
+    if not line.startswith(("ssh-ed25519 ", "ssh-rsa ", "age1")):
+        raise ConfigError(f"{recipient} is not an SSH public key (ssh-ed25519 or ssh-rsa) or an age recipient")
+    target = paths.secrets_root() / "backup-operator-key.age"
+    if target.exists():
+        raise ConfigError(f"{target} already exists; remove the old key with restic key remove first")
+    if opts.dry_run:
+        print(f"Would add a second restic key, encrypt it with age to {recipient}, save {target} and track it")
+        return 0
+    if not shutil.which("age"):
+        raise ConfigError("age is not installed")
+    home = index.ensure_home()
+    plain = home / ".backup-operator-key.tmp"
+    fd = os.open(plain, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(index.generate(48) + "\n")
+        added = bk.restic(config, "key", "add", "--new-password-file", str(plain), "--user", "operator",
+                          "--host", "anywhere", timeout=600)
+        if added.returncode != 0:
+            raise ConfigError(f"restic key add failed: {(added.stderr.strip().splitlines() or [''])[-1]}")
+        encrypted = subprocess.run(["age", "-R", str(recipient), "-o", str(target), str(plain)], capture_output=True,
+                                   text=True)
+        if encrypted.returncode != 0:
+            raise ConfigError(f"age failed: {encrypted.stderr.strip()}; the new restic key exists, remove it with "
+                              "restic key remove")
+        os.chmod(target, 0o600)
+    finally:
+        if plain.exists():
+            with open(plain, "r+b") as handle:
+                handle.write(b"\0" * plain.stat().st_size)
+            plain.unlink()
+    subprocess.run([STEWARD, "secret", "add", "backup-operator-key", "--kind", "file", "--location",
+                    "backup-operator-key.age", "--used-by", "backups", "--recovery",
+                    "Encrypted to the operator's SSH key; the operator keeps the decrypted key offline. Replace: "
+                    "restic key remove, then steward backup operator-key again.", "--note",
+                    "critical: opens every backup"], capture_output=True, text=True)
+    events.record_anywhere("manual", todos.current_agent(), f"backup operator key issued; approval: "
+                           f"{opts.operator_approved}")
+    print(f"Added the operator's key and saved it encrypted at {target}. The operator decrypts it with: "
+          f"age -d -i <their SSH private key> backup-operator-key.age, keeps it offline, and the file here can "
+          "then be deleted. Publishing the encrypted file needs the operator's approval.")
+    return 0
+
+
+def loose(opts) -> int:
+    if not opts.what:
+        found = bk.loose_files()
+        for path in found:
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            print(f"  {info.st_size / 1048576:8.1f} MiB  {int((time.time() - info.st_mtime) / 86400):4d} days  {path}")
+        print(f"{len(found)} loose backup or dump files outside {paths.backups_root()}." if found
+              else "No loose backup files found.")
+        return 0
+    if not opts.path or not opts.operator_approved:
+        raise ConfigError("move and delete take a path and --operator-approved, one file at a time")
+    path = Path(opts.path).resolve()
+    if path not in [p.resolve() for p in bk.loose_files()]:
+        raise ConfigError(f"{path} is not in the loose list; only listed files can be moved or deleted")
+    if opts.what == "move":
+        folder = paths.backups_root() / "loose"
+        folder.mkdir(parents=True, exist_ok=True)
+        os.chmod(folder, 0o700)
+        target = folder / f"{time.strftime('%Y-%m-%d')}-{path.name}"
+        if target.exists():
+            raise ConfigError(f"{target} already exists")
+        shutil.move(str(path), target)
+        os.chmod(target, 0o600)
+        print(f"Moved to {target}.")
+    else:
+        path.unlink()
+        print(f"Deleted {path}.")
+    events.record_anywhere("manual", todos.current_agent(), f"loose backup {opts.what}: {path}; approval: "
+                           f"{opts.operator_approved}")
+    return 0
+
+
+def main(args: list[str]) -> int:
+    opts = parser().parse_args(args)
+    try:
+        if opts.action == "loose":
+            return loose(opts)
+        config = bk.settings()
+        if opts.action == "status":
+            return status(config)
+        if opts.action == "stores":
+            problems = bk.coverage(config, bk.inventory())
+            for subject, problem, fix in problems:
+                print(f"  {subject} {problem}\n    fix: {fix}")
+            print(f"{len(config['jobs'])} jobs, {len(config['rebuildable'])} rebuildable entries, "
+                  f"{len(problems)} problems.")
+            return EXIT_FAILED if problems else 0
+        if opts.action == "init":
+            return init(config, opts)
+        if opts.action == "run":
+            return run(config, opts)
+        if opts.action == "list":
+            for snapshot in bk.snapshots(config, opts.job):
+                print(f"  {snapshot['short_id']}  {when(snapshot)}  {bk.tag(snapshot, 'job:') or '?':<20} "
+                      f"{bk.tag(snapshot, 'part:') or '':<16} {', '.join(snapshot.get('paths') or [])}")
+            return 0
+        if opts.action == "restore":
+            return restore(config, opts)
+        return operator_key(config, opts)
+    except (ConfigError, index.SecretError, OSError, subprocess.TimeoutExpired) as error:
+        print(f"steward backup: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

@@ -22,6 +22,9 @@
 # Never pipe a download into a shell: register what you install.
 import argparse
 import json
+import bz2
+import gzip
+import lzma
 import os
 import shutil
 import subprocess
@@ -65,6 +68,12 @@ def unpack(archive: Path, target: Path) -> None:
                 if not str(resolved).startswith(str(target.resolve())):
                     raise ConfigError(f"archive member {member} would land outside the tool folder")
             bundle.extractall(target)
+    elif name.endswith((".bz2", ".gz", ".xz")):
+        opener = {"bz2": bz2.open, "gz": gzip.open, "xz": lzma.open}[name.rsplit(".", 1)[1]]
+        single = target / archive.name.rsplit(".", 1)[0]
+        with opener(archive) as source, open(single, "wb") as out:
+            shutil.copyfileobj(source, out)
+        single.chmod(0o755)
     else:
         shutil.copy2(archive, target / archive.name)
 
