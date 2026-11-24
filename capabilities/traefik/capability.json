@@ -1,0 +1,7 @@
+{
+  "_note": "Traefik fills the ingress slot (D4, D72-D73).",
+  "name": "traefik",
+  "summary": "Web entry point: Steward-owned routes with rollback, and a private-host access log",
+  "requires": [],
+  "settings": ["platform"]
+}

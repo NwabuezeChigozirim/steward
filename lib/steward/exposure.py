@@ -110,6 +110,7 @@ class Route:
     entrypoints: list[str]
     middlewares: list[str]
     priority: int
+    service: str = ""
 
     def has(self, middleware: str) -> bool:
         return any(m.split("@")[0] == middleware for m in self.middlewares)
@@ -123,7 +124,7 @@ class Route:
         return not self.https and any("redirect" in m for m in self.middlewares)
 
 
-def _route(name: str, source: str, rule: str, entrypoints, middlewares, priority) -> Route:
+def _route(name: str, source: str, rule: str, entrypoints, middlewares, priority, service: str = "") -> Route:
     hosts = [h.lower() for h in re.findall(r"Host\(`([^`]+)`\)", rule)]
     route_paths = re.findall(r"PathPrefix\(`([^`]+)`\)", rule) + re.findall(r"Path\(`([^`]+)`\)", rule)
     if isinstance(entrypoints, str):
@@ -134,7 +135,8 @@ def _route(name: str, source: str, rule: str, entrypoints, middlewares, priority
         priority = int(priority) if priority not in (None, "") else len(rule)
     except ValueError:
         priority = len(rule)
-    return Route(name, source, hosts, route_paths, list(entrypoints or []), list(middlewares or []), priority)
+    return Route(name, source, hosts, route_paths, list(entrypoints or []), list(middlewares or []), priority,
+                 str(service or ""))
 
 
 def traefik_dynamic_dir() -> Path:
@@ -153,7 +155,7 @@ def routes_from_files(directory: Path) -> tuple[list[Route], list[str]]:
         for name, router in routers.items():
             if isinstance(router, dict) and router.get("rule"):
                 found.append(_route(name, f"file:{path.name}", str(router["rule"]), router.get("entryPoints"),
-                                    router.get("middlewares"), router.get("priority")))
+                                    router.get("middlewares"), router.get("priority"), router.get("service")))
     return found, problems
 
 
@@ -164,13 +166,13 @@ def routes_from_labels(labels_by_container: dict[str, dict]) -> list[Route]:
             continue
         routers: dict[str, dict] = {}
         for key, value in labels.items():
-            match = re.match(r"^traefik\.http\.routers\.([^.]+)\.(rule|entrypoints|middlewares|priority)$", key, re.I)
+            match = re.match(r"^traefik\.http\.routers\.([^.]+)\.(rule|entrypoints|middlewares|priority|service)$", key, re.I)
             if match:
                 routers.setdefault(match.group(1), {})[match.group(2).lower()] = value
         for name, router in routers.items():
             if router.get("rule"):
                 found.append(_route(name, f"container:{container}", router["rule"], router.get("entrypoints"),
-                                    router.get("middlewares"), router.get("priority")))
+                                    router.get("middlewares"), router.get("priority"), router.get("service")))
     return found
 
 

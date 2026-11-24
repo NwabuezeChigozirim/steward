@@ -15,7 +15,7 @@ PRIVATE_WORDS_FILE = Path(os.environ.get("STEWARD_PRIVATE_WORDS", "/etc/steward/
 
 
 def tracked_text_files():
-    listing = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others",
+    listing = subprocess.run(["git", "-c", f"safe.directory={ROOT}", "-C", str(ROOT), "ls-files", "-z", "--cached", "--others",
                               "--exclude-standard"], capture_output=True, text=True, check=True).stdout
     for name in filter(None, listing.split("\0")):
         path = ROOT / name

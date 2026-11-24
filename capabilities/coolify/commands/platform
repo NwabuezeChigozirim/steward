@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+# @command  platform
+# @summary  Show versions against pins, stop silent updates, update on purpose
+# @writes   yes
+# @risk     critical
+#
+# Usage: steward platform status
+#        steward platform auto-update off --operator-approved "<what they said>" [--dry-run]
+#        steward platform update coolify --to VERSION --operator-approved "<what they said>" [--dry-run]
+#
+# Versions are pinned in config/platform.json (D70). update backs up Coolify's
+# database, runs Coolify's own upgrade script for that exact version, checks
+# the API reports it, and records the new pin. Traefik and Authentik are
+# updated through their Compose definitions; status shows any drift.
+import json
+import subprocess
+import sys
+import time
+
+from steward import EXIT_FAILED, EXIT_USAGE, events, paths, todos
+from steward import platform as pf
+from steward.config import ConfigError
+
+
+def main(args: list[str]) -> int:
+    words = [a for a in args if not a.startswith("--") and a not in ()]
+    operator = next((args[i + 1] for i, a in enumerate(args) if a == "--operator-approved" and i + 1 < len(args)), None)
+    version = next((args[i + 1] for i, a in enumerate(args) if a == "--to" and i + 1 < len(args)), None)
+    words = [w for w in words if w not in (operator, version)]
+    dry_run = "--dry-run" in args
+    try:
+        config = pf.settings()
+        if words == ["status"]:
+            running = pf.running_versions(config)
+            for component in pf.COMPONENTS:
+                pin = config["pins"].get(component)
+                note = "" if not pin else (" (pinned)" if pin == running[component] else f"  DRIFT: pinned {pin}")
+                print(f"  {component:<10} {running[component] or 'not found'}{note}")
+            rows = pf.psql(config["coolify_db"], "select is_auto_update_enabled from instance_settings")
+            print(f"  Coolify auto-update: {'ON' if rows and rows[0][0] == 't' else 'off'}")
+            return 0
+        if not operator:
+            raise ConfigError("this changes the platform; give --operator-approved")
+        if words == ["auto-update", "off"]:
+            if dry_run:
+                print("Would set instance_settings.is_auto_update_enabled = false in Coolify's database")
+                return 0
+            pf.psql(config["coolify_db"], "update instance_settings set is_auto_update_enabled = false")
+            rows = pf.psql(config["coolify_db"], "select is_auto_update_enabled from instance_settings")
+            if not rows or rows[0][0] != "f":
+                raise ConfigError("the setting did not change")
+            events.record_anywhere("manual", todos.current_agent(), f"Coolify auto-update off; approval: {operator}")
+            print("Coolify auto-update is off. Update deliberately with steward platform update coolify --to X.")
+            return 0
+        if words == ["update", "coolify"] and version:
+            target = paths.backups_root() / "platform" / f"coolify-db-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.dump"
+            if dry_run:
+                print(f"Would dump Coolify's database to {target}, run /data/coolify/source/upgrade.sh {version}, "
+                      "wait for the API to report it, and pin it")
+                return 0
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with open(target, "wb") as handle:
+                subprocess.run(["docker", "exec", config["coolify_db"], "pg_dump", "-U", "coolify", "-Fc", "coolify"],
+                               stdout=handle, check=True, timeout=600)
+            target.chmod(0o600)
+            subprocess.run(["bash", "/data/coolify/source/upgrade.sh", version], check=True, timeout=1800)
+            api, deadline, reported = pf.Coolify(config), time.time() + 600, None
+            while time.time() < deadline:
+                try:
+                    reported = api.version()
+                    if reported == version:
+                        break
+                except ConfigError:
+                    pass
+                time.sleep(15)
+            if reported != version:
+                raise ConfigError(f"the API reports {reported}, not {version}; restore from {target} if Coolify misbehaves")
+            path = paths.config_file("platform")
+            data = json.loads(path.read_text()) if path.exists() else {}
+            data.setdefault("pins", {})["coolify"] = version
+            path.write_text(json.dumps(data, indent=2) + "\n")
+            events.record_anywhere("manual", todos.current_agent(), f"Coolify updated to {version}; approval: {operator}")
+            print(f"Coolify updated to {version} and pinned. Database backup: {target}")
+            return 0
+        print("steward platform: usage: steward platform status | auto-update off | update coolify --to V", file=sys.stderr)
+        return EXIT_USAGE
+    except (ConfigError, subprocess.SubprocessError, OSError) as error:
+        print(f"steward platform: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

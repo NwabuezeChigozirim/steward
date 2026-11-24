@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+# @command  route
+# @summary  Add or remove Steward-owned proxy routes, with automatic rollback
+# @writes   yes
+# @risk     high
+#
+# Usage: steward route list
+#        steward route apply <name> <file.yaml> --operator-approved "<...>" [--dry-run]
+#        steward route remove <name> --operator-approved "<...>" [--dry-run]
+#
+# Route files live in the proxy's dynamic folder as steward-route-<name>.yaml;
+# other files are never touched. apply reads the file with the strict YAML
+# reader, installs it with safe-apply, and verifies from outside that every
+# declared host still behaves as declared; otherwise it reverts (D72).
+import re
+import sys
+from pathlib import Path
+
+from steward import EXIT_FAILED, EXIT_USAGE, exposure, miniyaml, safeapply
+from steward.config import ConfigError
+
+
+def verify() -> list[str]:
+    try:
+        return [f"{s}: {p}" for s, p, _ in exposure.outside_problems(exposure.load())]
+    except ConfigError as error:
+        return [str(error)]
+
+
+def main(args: list[str]) -> int:
+    words = [a for a in args if not a.startswith("--")]
+    operator = next((args[i + 1] for i, a in enumerate(args) if a == "--operator-approved" and i + 1 < len(args)), None)
+    words = [w for w in words if w != operator]
+    folder = exposure.traefik_dynamic_dir()
+    try:
+        if words == ["list"]:
+            for path in sorted(folder.glob("steward-route-*.yaml")):
+                print(f"  {path.name[len('steward-route-'):-5]}")
+            return 0
+        if len(words) < 2 or words[0] not in ("apply", "remove") or not re.fullmatch(r"[a-z0-9-]{1,40}", words[1]):
+            raise ValueError("usage: steward route apply <name> <file> | remove <name>; names are lowercase-hyphenated")
+        target = folder / f"steward-route-{words[1]}.yaml"
+        if words[0] == "apply":
+            if len(words) != 3:
+                raise ValueError("apply needs a file")
+            text = Path(words[2]).read_text(encoding="utf-8")
+            data = miniyaml.loads(text)
+            if not isinstance(data, dict) or set(data) - {"http", "tcp", "udp"}:
+                raise ConfigError("a route file holds only http, tcp or udp sections")
+            content = text
+        else:
+            if not target.exists():
+                raise ConfigError(f"no Steward route named {words[1]}")
+            content = None
+        plan = safeapply.Plan(name=f"route-{words[1]}", files={target: content}, verify=verify, revert_after=300)
+        if "--dry-run" in args:
+            print("\n".join(safeapply.describe(plan)))
+            return 0
+        if not operator:
+            raise ConfigError("route changes reach live traffic; give --operator-approved")
+        outcome = safeapply.run(plan)
+        print("\n".join(f"  {step}" for step in outcome.steps))
+        return 0 if outcome.ok else EXIT_FAILED
+    except (ValueError, ConfigError, OSError, miniyaml.YamlError) as error:
+        print(f"steward route: {error}", file=sys.stderr)
+        return EXIT_USAGE if isinstance(error, ValueError) and not isinstance(error, ConfigError) else EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

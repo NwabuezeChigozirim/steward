@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+# @command  gate
+# @summary  Break-glass the login gate for a host, require MFA, and grant app access
+# @writes   yes
+# @risk     critical
+#
+# Usage: steward gate status
+#        steward gate open <host> --for 30m --operator-approved "<...>" [--dry-run]
+#        steward gate close <host>
+#        steward gate require-mfa --operator-approved "<...>" [--dry-run]
+#        steward gate allow <app-slug> --user <username> --operator-approved "<...>" [--dry-run]
+#
+# open adds a higher-priority route without the gate for that host, verifies
+# the host answers without a login, and schedules close; close removes it and
+# verifies the gate is back (D72). require-mfa makes the default login flow ask
+# every account for an authenticator, offering to set one up (D71). allow binds
+# an application to one user, so other accounts cannot open it.
+import re
+import subprocess
+import sys
+import time
+
+from steward import EXIT_FAILED, EXIT_USAGE, events, exposure, paths, todos
+from steward import platform as pf
+from steward.config import ConfigError
+
+REQUIRE_MFA = """
+from authentik.flows.models import Flow
+from authentik.stages.authenticator_validate.models import AuthenticatorValidateStage
+from authentik.stages.authenticator_totp.models import AuthenticatorTOTPStage
+import os
+flow = Flow.objects.get(slug="default-authentication-flow")
+stages = AuthenticatorValidateStage.objects.filter(flowstagebinding__target=flow)
+setup = AuthenticatorTOTPStage.objects.order_by("name").first()
+for stage in stages:
+    print(f"{stage.name}: not_configured_action={stage.not_configured_action}")
+    if os.environ.get("APPLY") == "1":
+        stage.not_configured_action = "configure"
+        stage.save()
+        if setup:
+            stage.configuration_stages.set([setup])
+        print(f"{stage.name}: now configure (setup stage {setup.name if setup else 'none'})")
+if not stages:
+    print("NO-VALIDATION-STAGE")
+"""
+ALLOW = """
+import os
+from authentik.core.models import Application, User
+from authentik.policies.models import PolicyBinding
+app = Application.objects.get(slug=os.environ["APP_SLUG"])
+user = User.objects.get(username=os.environ["APP_USER"])
+existing = PolicyBinding.objects.filter(target=app, user=user).exists()
+print("already bound" if existing else ("would bind" if os.environ.get("APPLY") != "1" else "bound"))
+if not existing and os.environ.get("APPLY") == "1":
+    PolicyBinding.objects.create(target=app, user=user, order=0)
+"""
+
+
+def slug(host: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", host.lower()).strip("-")
+
+
+def breakglass_file(host: str):
+    return exposure.traefik_dynamic_dir() / f"steward-breakglass-{slug(host)}.yaml"
+
+
+def gated(host: str) -> bool:
+    status, location, _ = exposure.probe(f"https://{host}/")
+    return status in (301, 302, 303, 307, 401, 403)
+
+
+def main(args: list[str]) -> int:
+    words = [a for a in args if not a.startswith("--")]
+    value = lambda flag: next((args[i + 1] for i, a in enumerate(args) if a == flag and i + 1 < len(args)), None)
+    operator, dry_run = value("--operator-approved"), "--dry-run" in args
+    words = [w for w in words if w not in (operator, value("--for"), value("--user"))]
+    try:
+        config = pf.settings()
+        if words == ["status"]:
+            files = sorted(exposure.traefik_dynamic_dir().glob("steward-breakglass-*.yaml"))
+            print("\n".join(f"  OPEN: {f.name}" for f in files) or "  No host has its gate opened by Steward.")
+            return 0
+        if len(words) == 2 and words[0] == "close":
+            host = words[1]
+            breakglass_file(host).unlink(missing_ok=True)
+            time.sleep(3)
+            back = gated(host)
+            events.record_anywhere("manual", todos.current_agent(), f"gate closed for {host}; gated again: {back}")
+            print(f"Closed the break-glass for {host}." + ("" if back else " WARNING: the host still answers without a login."))
+            return 0 if back else EXIT_FAILED
+        if not operator:
+            raise ConfigError("this changes the login gate; give --operator-approved")
+        if len(words) == 2 and words[0] == "open":
+            host, duration = words[1], value("--for") or "30m"
+            match = re.fullmatch(r"(\d+)(m|h)", duration)
+            if not match or not 1 <= int(match.group(1)) * (60 if match.group(2) == "h" else 1) <= 240:
+                raise ConfigError("--for takes minutes or hours, up to 4 hours (for example 30m)")
+            routes, _ = exposure.live_routes()
+            gated_routes = [r for r in routes if host.lower() in r.hosts and r.https and r.service
+                            and any(m.split("@")[0] == "authentik-forward-auth" for m in r.middlewares)]
+            if not gated_routes:
+                raise ConfigError(f"no gated route found for {host}")
+            route = gated_routes[0]
+            service = route.service if "@" in route.service else route.service + (
+                "@docker" if route.source.startswith("container:") else "@file")
+            content = ("# Steward break-glass (D72): opened " + time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime()) +
+                       f" for {duration}; removed by steward gate close.\nhttp:\n  routers:\n"
+                       f"    steward-breakglass-{slug(host)}:\n      rule: Host(`{host}`)\n      entryPoints:\n"
+                       f"        - https\n      service: {service}\n      priority: 10000\n      tls:\n"
+                       "        certResolver: letsencrypt\n")
+            if dry_run:
+                print(f"Would write {breakglass_file(host)}:\n{content}and close it after {duration}")
+                return 0
+            breakglass_file(host).write_text(content)
+            minutes = int(match.group(1)) * (60 if match.group(2) == "h" else 1)
+            subprocess.run(["systemd-run", "--quiet", f"--unit=steward-gate-close-{slug(host)}",
+                            f"--on-active={minutes * 60}", str(paths.framework_root() / "bin" / "steward"), "gate",
+                            "close", host], capture_output=True)
+            time.sleep(3)
+            if gated(host):
+                breakglass_file(host).unlink(missing_ok=True)
+                raise ConfigError(f"{host} still asks for a login after opening; removed the break-glass route")
+            events.record_anywhere("manual", todos.current_agent(), f"gate opened for {host} for {duration}; "
+                                   f"approval: {operator}")
+            print(f"Opened {host} without the login gate for {duration}. It closes itself; close sooner with "
+                  f"steward gate close {host}.")
+            return 0
+        if words == ["require-mfa"]:
+            output = pf.authentik_shell(config, REQUIRE_MFA, {"APPLY": "0" if dry_run else "1"})
+            print(output.strip())
+            if "NO-VALIDATION-STAGE" in output:
+                raise ConfigError("the default login flow has no authenticator validation stage to change")
+            if not dry_run:
+                events.record_anywhere("manual", todos.current_agent(), f"gate requires MFA; approval: {operator}")
+            return 0
+        if len(words) == 2 and words[0] == "allow" and value("--user"):
+            output = pf.authentik_shell(config, ALLOW, {"APP_SLUG": words[1], "APP_USER": value("--user"),
+                                                        "APPLY": "0" if dry_run else "1"})
+            print(f"{words[1]}: {output.strip()}")
+            return 0
+        print("steward gate: usage: steward gate status | open <host> --for 30m | close <host> | require-mfa | "
+              "allow <app> --user <name>", file=sys.stderr)
+        return EXIT_USAGE
+    except ConfigError as error:
+        print(f"steward gate: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

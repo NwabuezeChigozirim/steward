@@ -1,0 +1,20 @@
+#!/usr/bin/env python3
+# @command  private-web
+# @summary  Print the proxy labels that put a Coolify app behind the login gate
+# @writes   no
+# @risk     low
+#
+# Usage: steward private-web labels <app-uuid> <host> <port>
+#
+# Every https router carries the gate middleware; the gate's own outpost path is
+# routed to the outpost at a higher priority. steward app create uses the same
+# labels for private apps; this prints them for an existing app.
+import sys
+
+from steward import EXIT_USAGE
+from steward import platform as pf
+
+if len(sys.argv) != 5 or sys.argv[1] != "labels" or not sys.argv[4].isdigit():
+    print("steward private-web: usage: steward private-web labels <app-uuid> <host> <port>", file=sys.stderr)
+    sys.exit(EXIT_USAGE)
+sys.stdout.write(pf.private_web_labels(sys.argv[2], sys.argv[3], int(sys.argv[4])))

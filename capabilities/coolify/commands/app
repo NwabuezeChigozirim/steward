@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+# @command  app
+# @summary  Create apps safely and deploy them with automatic rollback
+# @writes   yes
+# @risk     high
+#
+# Usage: steward app list
+#        steward app deploy <uuid> --tag TAG --operator-approved "<...>" [--dry-run]
+#        steward app create <name> --image IMAGE --tag TAG --port PORT --host HOST --class private|public
+#                           --project PROJECT-UUID --environment NAME --cpus N --memory-mib N
+#                           --why "<reason>" --operator-approved "<...>" [--dry-run]
+#
+# deploy switches the image tag, deploys, waits for Coolify, then checks the
+# container is healthy and the app answers as declared; on failure it switches
+# back to the previous tag and deploys again (D72). create makes an image app
+# with ceilings set and no automatic hostname, adds the private-web labels for
+# a private app (the default class), declares the host in exposure.json, then
+# deploys and verifies from outside (D59). Only the uuid, name, tags, status
+# and limits of apps are ever shown; Coolify's records hold secrets.
+import argparse
+import base64
+import json
+import subprocess
+import sys
+import time
+
+from steward import EXIT_FAILED, EXIT_USAGE, events, exposure, paths, todos
+from steward import platform as pf
+from steward.config import ConfigError
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward app: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def containers_ok(uuid: str, timeout: int = 180) -> list[str]:
+    deadline = time.time() + timeout
+    while True:
+        output = subprocess.run(["docker", "ps", "-a", "--filter", f"name={uuid}", "--format", "{{.Names}}|{{.Status}}"],
+                                capture_output=True, text=True).stdout.splitlines()
+        running = [l for l in output if "|Up" in l]
+        problems = ([] if running else ["no running container"]) + \
+                   [f"{l.split('|')[0]} is unhealthy" for l in running if "(unhealthy)" in l]
+        starting = any("(health: starting)" in l for l in running)
+        if (not problems and not starting) or time.time() > deadline:
+            return problems + (["health check still starting"] if starting else [])
+        time.sleep(10)
+
+
+def answers_ok(fqdn: str | None) -> list[str]:
+    problems = []
+    for url in [u.strip() for u in (fqdn or "").split(",") if u.strip()]:
+        status, _, error = exposure.probe(url.rstrip("/") + "/")
+        if status is None or status >= 500:
+            problems.append(f"{url} answered {status or error}")
+    return problems
+
+
+def main(args: list[str]) -> int:
+    parser = Parser(prog="steward app", add_help=False)
+    actions = parser.add_subparsers(dest="action", required=True, parser_class=Parser)
+    actions.add_parser("list", add_help=False)
+    deploy = actions.add_parser("deploy", add_help=False)
+    deploy.add_argument("uuid")
+    deploy.add_argument("--tag", required=True)
+    deploy.add_argument("--operator-approved", required=True)
+    deploy.add_argument("--dry-run", action="store_true")
+    create = actions.add_parser("create", add_help=False)
+    create.add_argument("name")
+    for option in ("--image", "--tag", "--host", "--project", "--environment", "--why", "--operator-approved"):
+        create.add_argument(option, required=True)
+    create.add_argument("--port", type=int, required=True)
+    create.add_argument("--class", dest="klass", choices=("private", "public"), required=True)
+    create.add_argument("--cpus", type=float, required=True)
+    create.add_argument("--memory-mib", type=int, required=True)
+    create.add_argument("--dry-run", action="store_true")
+    opts = parser.parse_args(args)
+    try:
+        config = pf.settings()
+        if opts.action == "create" and opts.dry_run:
+            print(f"Would create image app {opts.name} ({opts.image}:{opts.tag}, port {opts.port}) with "
+                  f"{opts.cpus} CPUs and {opts.memory_mib} MiB and no automatic hostname; "
+                  + ("add the private-web labels for " if opts.klass == "private" else "set the domain ")
+                  + f"{opts.host}; declare it {opts.klass} in exposure.json; deploy; verify from outside")
+            return 0
+        api = pf.Coolify(config)
+        if opts.action == "list":
+            for app in api.applications():
+                print(f"  {app.get('uuid')}  {app.get('name', '')[:28]:<28} {app.get('docker_registry_image_tag') or '-':<16} "
+                      f"{app.get('status', '')}")
+            return 0
+        if opts.action == "deploy":
+            if opts.dry_run:
+                app = api.application(opts.uuid)
+                print(f"Would switch {app.get('name')} from {app.get('docker_registry_image_tag')} to {opts.tag}, "
+                      "deploy, verify, and roll back on failure")
+                return 0
+            ok, steps = pf.deploy_with_rollback(api, opts.uuid, opts.tag,
+                                                  lambda app: containers_ok(opts.uuid) + answers_ok(app.get("fqdn")))
+            print("\n".join(f"  {s}" for s in steps))
+            events.record_anywhere("manual" if ok else "tool-failed", todos.current_agent(),
+                                   f"deploy {opts.uuid} {opts.tag}: {'ok' if ok else 'rolled back'}; approval: "
+                                   f"{opts.operator_approved}")
+            return 0 if ok else EXIT_FAILED
+        servers = api.servers()
+        if not servers:
+            raise ConfigError("Coolify reports no server")
+        image, _, _ = opts.image.partition(":")
+        uuid = api.create_image_app({"project_uuid": opts.project, "server_uuid": servers[0]["uuid"],
+                                     "environment_name": opts.environment, "docker_registry_image_name": image,
+                                     "docker_registry_image_tag": opts.tag, "ports_exposes": str(opts.port),
+                                     "name": opts.name, "domains": "", "instant_deploy": False,
+                                     "limits_cpus": str(opts.cpus), "limits_memory": f"{opts.memory_mib}m"})
+        if opts.klass == "private":
+            labels = pf.private_web_labels(uuid, opts.host, opts.port)
+            api.update(uuid, {"custom_labels": base64.b64encode(labels.encode()).decode(), "domains": ""})
+        else:
+            api.update(uuid, {"domains": f"https://{opts.host}"})
+        path = paths.config_file("exposure")
+        data = json.loads(path.read_text()) if path.exists() else {}
+        data.setdefault("hosts", []).append({"host": opts.host, "class": opts.klass, "why": opts.why, "owner": "operator"})
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, indent=2) + "\n")
+        exposure.load()
+        status = api.wait(api.deploy(uuid))
+        problems = [f"deployment {status}"] if status != "finished" else containers_ok(uuid)
+        entry = next(h for h in exposure.load()["hosts"] if h["host"] == opts.host.lower())
+        problems += [p for _, p, _ in exposure.outside_problems({**exposure.load(), "hosts": [entry]})]
+        events.record_anywhere("manual", todos.current_agent(), f"app created: {opts.name} ({uuid}) {opts.klass} "
+                               f"{opts.host}; approval: {opts.operator_approved}")
+        print(f"Created {opts.name} ({uuid}) as {opts.klass} at {opts.host}." +
+              (" Verified from outside." if not problems else " Problems: " + "; ".join(problems)))
+        return 0 if not problems else EXIT_FAILED
+    except (ConfigError, OSError) as error:
+        print(f"steward app: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

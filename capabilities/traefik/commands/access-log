@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+# @command  access-log
+# @summary  Keep a record of requests to private hosts, rotated and limited in time
+# @writes   yes
+# @risk     high
+#
+# Usage: steward access-log enable --operator-approved "<...>" [--dry-run]
+#        steward access-log collect
+#
+# enable adds JSON access logging to the proxy's startup flags and recreates
+# the proxy with safe-apply (a few seconds without any site), verifying hosts
+# from outside before keeping it (D73). collect, run daily, keeps only requests
+# to private and tailnet hosts in daily files (root only, 30 days), because the
+# log holds IP addresses, and empties the proxy's raw log.
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from steward import EXIT_FAILED, EXIT_USAGE, exposure, safeapply
+from steward import platform as pf
+from steward.config import ConfigError
+
+FLAGS = ["      - '--accesslog=true'", "      - '--accesslog.format=json'",
+         "      - '--accesslog.filepath=/traefik/access.log'"]
+
+
+def main(args: list[str]) -> int:
+    words = [a for a in args if not a.startswith("--")]
+    operator = next((args[i + 1] for i, a in enumerate(args) if a == "--operator-approved" and i + 1 < len(args)), None)
+    words = [w for w in words if w != operator]
+    try:
+        config = pf.settings()
+        compose = Path(config["proxy_compose"])
+        if words == ["enable"]:
+            text = compose.read_text()
+            if "--accesslog=true" in text:
+                print("The proxy already writes an access log.")
+                return 0
+            lines = text.splitlines()
+            index = next(i for i, l in enumerate(lines) if l.strip() == "command:")
+            new = "\n".join(lines[:index + 1] + FLAGS + lines[index + 1:]) + "\n"
+
+            def verify():
+                return [f"{s}: {p}" for s, p, _ in exposure.outside_problems(exposure.load())]
+            command = ["docker", "compose", "-f", str(compose), "up", "-d"]
+            plan = safeapply.Plan(name="access-log", files={compose: new}, apply=[command], restore_commands=[command],
+                                  verify=verify, revert_after=300)
+            if "--dry-run" in args:
+                print("\n".join(safeapply.describe(plan)))
+                return 0
+            if not operator:
+                raise ConfigError("this recreates the proxy (every site pauses); give --operator-approved")
+            outcome = safeapply.run(plan)
+            print("\n".join(f"  {step}" for step in outcome.steps))
+            return 0 if outcome.ok else EXIT_FAILED
+        if words == ["collect"]:
+            raw = compose.parent / "access.log"
+            if not raw.exists():
+                return 0
+            keep = {h["host"] for h in exposure.load()["hosts"] if h["class"] in ("private", "tailnet")}
+            folder = pf.access_log_dir()
+            folder.mkdir(parents=True, exist_ok=True)
+            os.chmod(folder, 0o700)
+            target = folder / f"{time.strftime('%Y-%m-%d', time.gmtime())}.jsonl"
+            kept = 0
+            with open(raw, encoding="utf-8", errors="replace") as source, open(target, "a", encoding="utf-8") as out:
+                for line in source:
+                    try:
+                        host = json.loads(line).get("RequestHost", "").split(":")[0].lower()
+                    except ValueError:
+                        continue
+                    if host in keep:
+                        out.write(line)
+                        kept += 1
+            os.chmod(target, 0o600)
+            with open(raw, "w"):
+                pass
+            for old in sorted(folder.glob("*.jsonl"))[:-30]:
+                old.unlink()
+            print(f"Kept {kept} requests to private hosts in {target}.")
+            return 0
+        print("steward access-log: usage: steward access-log enable | collect", file=sys.stderr)
+        return EXIT_USAGE
+    except (ConfigError, OSError, StopIteration) as error:
+        print(f"steward access-log: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,7 @@
+{
+  "_note": "Coolify fills the workloads slot (D4, D70-D72).",
+  "name": "coolify",
+  "summary": "Workload platform: pinned versions, safe app creation, deploys with rollback",
+  "requires": [],
+  "settings": ["platform"]
+}

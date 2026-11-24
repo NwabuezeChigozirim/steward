@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+# @check    gate-logins
+# @summary  Every gate account has MFA and every app an access policy; version pinned
+#
+# Reads the login gate's database: active accounts without an authenticator,
+# applications with no policy binding (so any account can open them), and the
+# running gate version against its pin.
+import sys
+
+from steward import live, paths
+from steward import platform as pf
+from steward.checks import finding, skip
+from steward.config import ConfigError
+
+try:
+    config = pf.settings()
+    live.run(["docker", "ps", "-q"])
+except ConfigError as error:
+    finding(str(paths.config_file("platform")), str(error), "Fix the file")
+    sys.exit(1)
+except live.Unavailable as error:
+    skip(str(error))
+if not config["authentik_db"]:
+    skip("authentik_db is not set in config/platform.json")
+failed = False
+try:
+    users = pf.psql(config["authentik_db"],
+                    "select u.username from authentik_core_user u where u.is_active and u.type in ('internal','external') and u.username <> 'AnonymousUser' "
+                    "and not exists (select 1 from authentik_stages_authenticator_totp_totpdevice t where t.user_id=u.id "
+                    "and t.confirmed) and not exists (select 1 from authentik_stages_authenticator_webauthn_webauthndevice w "
+                    "where w.user_id=u.id)")
+    for (username,) in users:
+        failed = True
+        finding(f"gate account {username}", "has no authenticator app or passkey",
+                'The operator enrols one; then: steward gate require-mfa --operator-approved "..."')
+    apps = pf.psql(config["authentik_db"],
+                   "select a.slug from authentik_core_application a where not exists (select 1 from "
+                   "authentik_policies_policybinding b where b.target_id=a.policybindingmodel_ptr_id)")
+    for (app,) in apps:
+        failed = True
+        finding(f"gate application {app}", "has no access policy, so every account can open it",
+                f'steward gate allow {app} --user <operator> --operator-approved "..."')
+except ConfigError as error:
+    failed = True
+    finding("gate database", str(error), "Check authentik_db in config/platform.json")
+pin, running = config["pins"].get("authentik"), pf.running_versions(config)["authentik"]
+if pin and running != pin:
+    failed = True
+    finding("authentik", f"runs {running} but is pinned to {pin}", "Update on purpose, or correct the pin")
+sys.exit(1 if failed else 0)

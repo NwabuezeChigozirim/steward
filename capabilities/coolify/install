@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+"""Install coolify: checks config/platform.json and that the API answers with the token from the secrets home.
+Changes nothing. Usage: install [--dry-run]"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import platform as pf  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+try:
+    config = pf.settings()
+    if "--dry-run" in sys.argv[1:]:
+        print("Would check config/platform.json and the Coolify API")
+        sys.exit(0)
+    print(f"Installed coolify: API answers, version {pf.Coolify(config).version()}.")
+except ConfigError as error:
+    print(f"coolify: {error}", file=sys.stderr)
+    sys.exit(3)
