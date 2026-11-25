@@ -260,17 +260,19 @@ Carried from the current adapters and from `docs/agent-hooks.md` (verified 2026-
 
 ## 7. Install
 
-`steward bootstrap` is the one fresh-machine command. It is safe to run again. D100 replaces the part of D96 that stopped after wiring harnesses already on the machine. D99 is unchanged: when `agents.json` is absent, `steward apply` still wires only the harnesses it can see.
+`steward bootstrap` is the one fresh-machine command. It is safe to run again. D100 replaces the part of D96 that stopped after wiring harnesses already on the machine. D101 adds the operator sign-in walkthrough after the CLIs are installed and before authorship and apply. D99 is unchanged: when `agents.json` is absent, `steward apply` still wires only the harnesses it can see.
 
 1. Require Python 3.11 or later. The framework tree is already on the machine, at `/opt/steward` or at `STEWARD_HOME`.
 2. Create `/etc/steward` when it is missing: `machine.json`, `config/`, `commands/`, `rules/checks/`, `rules/guards/`, `decisions/`, `todo/`, `notes/`, `capabilities/`, and an empty `secrets.json`. Create `/var/lib/steward` and the secrets home at mode 0700. The operator's Git name and email go in `config/identity.json`, which is where commit-authorship reads them. Bootstrap refuses to invent them.
 3. Install Claude Code, Codex, and Cursor when their CLIs are not already present. The installers are the vendors' documented scripts, with no Steward-chosen version: `https://claude.ai/install.sh`, `https://chatgpt.com/codex/install.sh`, and `https://cursor.com/install`. Bootstrap records the version each CLI reports.
-4. Write `agents.json` for those three harnesses. The review agent is Claude Code. If a CLI is still missing, bootstrap writes no `agents.json` and stops, so the loader is not left a file it rejects.
-5. Install the commit-authorship Git hooks from the identity in the machine repository.
-6. Run `steward apply --install` for the harnesses in `agents.json`. That writes the policy, the hook engine, the guards, and the three harness plugins. Running bootstrap is the operator's approval for this install. Bootstrap passes it through and does not ask again.
-7. Run `steward doctor` and print the result. Doctor's exit code is bootstrap's result. Exit 0 finishes the install. Any other exit stops bootstrap, and bootstrap does not say that doctor passed. A check that cannot run yet exits 3, which doctor treats as skipped, and skips alone do not fail doctor.
+4. Walk the operator through signing in to each harness (D101). Detect a signed-in session with that vendor's status command when possible. When a harness is not signed in, print that vendor's documented login, raise `OperatorNeeded`, and exit so a re-run continues. Bootstrap does not invent credentials, read credential files, or paste tokens.
+5. Write `agents.json` for those three harnesses. The review agent is Claude Code. If a CLI is still missing, bootstrap writes no `agents.json` and stops, so the loader is not left a file it rejects.
+6. Install the commit-authorship Git hooks from the identity in the machine repository.
+7. Run `steward apply --install` for the harnesses in `agents.json`. That writes the policy, the hook engine, the guards, and the three harness plugins. Running bootstrap is the operator's approval for this install. Bootstrap passes it through and does not ask again. Apply runs after sign-in so every harness is wired with no further manual step.
+8. Run `steward doctor` and print the result. Doctor's exit code is bootstrap's result. Exit 0 finishes the install. Any other exit stops bootstrap, and bootstrap does not say that doctor passed. A check that cannot run yet exits 3, which doctor treats as skipped, and skips alone do not fail doctor. `agent-wiring` fails when a signed-in or otherwise installed harness is not wired.
 
 Bootstrap stops there. Base packages, SSH hardening, Docker, Tailscale, Coolify, Authentik, and Traefik run when the operator enables the capability that owns them. That is the narrowing of D93 inside D96, which D100 keeps. D92, D94, and D95 stay. On the first machine, D94 still means enabling Coolify, Traefik, and Authentik after bootstrap, by name.
+
 
 `steward apply` is how an existing machine is brought back in line. It renders the canonical model, validates it, and with `--install` writes the enforcement layer and the plugins.
 

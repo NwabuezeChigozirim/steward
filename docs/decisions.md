@@ -6,6 +6,8 @@ The operator approved D96–D99 on 2026-11-25. They narrow D4 and D93. D92, D94,
 
 D100, recorded on 2026-11-25, replaces the bootstrap sentence in D96. D99 stays.
 
+D101, recorded on 2026-11-25, adds the operator sign-in walkthrough to bootstrap after the harness CLIs are installed. D100's install and apply sequence stay; sign-in comes before authorship and apply.
+
 "Operator" is the person who gives the agents their instructions. "Machine" is a server that Steward runs on.
 
 ## A. Goal and scope
@@ -255,3 +257,11 @@ The repository has no pinned, checksummed install for Claude Code, Codex, or Cur
 | # | Decision |
 |---|---|
 | D100 | `steward bootstrap` installs the core. It installs Claude Code, Codex, and Cursor when their CLIs are not already present, using the vendor installers (`https://claude.ai/install.sh` with bash, `https://chatgpt.com/codex/install.sh` with sh, `https://cursor.com/install` with bash) and no Steward-chosen version. It writes `agents.json` for those three harnesses, installs the commit-authorship Git hooks, and runs `steward apply --install`. Running bootstrap is the operator's approval for that install, so there is no second prompt. `steward doctor`'s exit code is the result, and bootstrap does not report success when doctor fails. When a harness CLI is missing, bootstrap does not write an `agents.json` the loader rejects. Base packages, SSH hardening, Docker, Tailscale, Coolify, Authentik, and Traefik are not installed. |
+
+## O. Bootstrap walks the operator through harness sign-in (operator, 2026-11-25)
+
+D101 narrows the gap left by D93's "the operator does every sign-in" after D96/D100 removed the old platform bootstrap. Installing the CLIs is not enough: agents need a signed-in session before the machine is ready. Bootstrap guides that sign-in and then finishes wiring with no further manual step.
+
+| # | Decision |
+|---|---|
+| D101 | After `steward bootstrap` installs the Claude Code, Codex, and Cursor CLIs, it walks the operator through signing in to each one, then continues with `agents.json`, commit-authorship, `steward apply --install`, and `steward doctor`. It detects a signed-in session with that vendor's status command when possible (`claude auth status`, `codex login status`, `cursor-agent status`). When a harness is not signed in, bootstrap prints that vendor's documented login (Claude Code: `claude auth login`; Codex: `codex login --device-auth` on a headless machine, or `codex login`; Cursor: `NO_OPEN_BROWSER=1 cursor-agent login`), raises `OperatorNeeded`, and exits so a re-run continues. It does not invent credentials, read credential files, or paste tokens into chat. After every harness is signed in there is no further manual step: bootstrap writes `agents.json`, installs commit-authorship, runs `steward apply --install`, and runs doctor. `agent-wiring` fails when a signed-in or otherwise installed harness is not wired. |

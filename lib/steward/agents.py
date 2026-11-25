@@ -1,8 +1,10 @@
 """The one list of agents, skills and MCP servers (design section 8), read strictly from agents.json."""
 
 import json
+import os
 import re
 import shutil
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -12,6 +14,13 @@ from steward.config import ConfigError, read_object
 KNOWN_AGENTS = ("claude-code", "codex", "cursor")
 NAME = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
+# Vendor status commands only. Never read credential files or scrape tokens (D101).
+SIGN_IN_STATUS = {
+    "claude-code": ("claude", "auth", "status"),
+    "codex": ("codex", "login", "status"),
+    "cursor": ("cursor-agent", "status"),
+}
+SIGNED_OUT_MARKERS = ("not logged in", "not authenticated", "logged out")
 
 
 @dataclass
@@ -76,17 +85,45 @@ def _mcp(path: Path, value) -> list[McpServer]:
     return servers
 
 
+def _cli_env() -> dict[str, str]:
+    """HOME and PATH so vendor CLIs in the admin home bin directory are found."""
+    home = paths.admin_home()
+    env = dict(os.environ)
+    env["HOME"] = str(home)
+    env["PATH"] = str(home / ".local" / "bin") + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def detected(home: Path | None = None) -> list[str]:
     """Harnesses installed on this machine (D99). Order is Claude Code, Codex, Cursor."""
     home = paths.admin_home() if home is None else home
+    path = _cli_env()["PATH"]
     found = []
     if (home / ".claude").exists():
         found.append("claude-code")
     if (home / ".codex").exists():
         found.append("codex")
-    if (home / ".cursor").exists() or shutil.which("cursor-agent") or shutil.which("cursor"):
+    if (home / ".cursor").exists() or shutil.which("cursor-agent", path=path) or shutil.which("cursor", path=path):
         found.append("cursor")
     return found
+
+
+def signed_in(name: str) -> bool:
+    """True when the harness CLI reports a signed-in session. Uses only vendor status commands."""
+    argv = SIGN_IN_STATUS.get(name)
+    if argv is None:
+        return False
+    env = _cli_env()
+    if shutil.which(argv[0], path=env["PATH"]) is None:
+        return False
+    try:
+        result = subprocess.run(list(argv), capture_output=True, text=True, timeout=60, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if result.returncode != 0:
+        return False
+    text = f"{result.stdout}\n{result.stderr}".lower()
+    return not any(marker in text for marker in SIGNED_OUT_MARKERS)
 
 
 def load() -> AgentsConfig:

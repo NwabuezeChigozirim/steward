@@ -10,9 +10,10 @@
 #
 # Creates the machine repository, the operator identity, and the secrets index.
 # Installs Claude Code, Codex, and Cursor when those CLIs are missing, using
-# each vendor's installer and no Steward-chosen version. Writes agents.json for
-# those three. If a CLI is still missing, it writes no agents.json. Installs
-# the commit-authorship Git hooks, then runs steward apply --install. Running
+# each vendor's installer and no Steward-chosen version. Walks the operator
+# through signing in to each harness (vendor login commands only; no tokens in
+# chat). Then writes agents.json, installs the commit-authorship Git hooks, and
+# runs steward apply --install so every signed-in harness is wired. Running
 # bootstrap is the operator's approval for that install; it does not ask again.
 # It runs steward doctor and uses doctor's exit code. It does not report
 # success when doctor fails. It does not install packages, Docker, Tailscale,

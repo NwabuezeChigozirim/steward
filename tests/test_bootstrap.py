@@ -66,7 +66,11 @@ class SettingsTest(BootstrapCase):
 
     def test_steps_end_with_doctor(self):
         names = [step.name for step in bs.STEPS]
-        self.assertEqual(names, ["machine", "agents", "harnesses", "authorship", "apply", "doctor"])
+        self.assertEqual(names, ["machine", "agents", "sign-ins", "harnesses", "authorship", "apply", "doctor"])
+        self.assertLess(names.index("agents"), names.index("sign-ins"))
+        self.assertLess(names.index("sign-ins"), names.index("authorship"))
+        self.assertLess(names.index("authorship"), names.index("apply"))
+        self.assertLess(names.index("apply"), names.index("doctor"))
 
     def test_vendor_installers_are_the_documented_ones(self):
         self.assertEqual([(vendor.name, vendor.shell, vendor.url) for vendor in bs.VENDORS], [
@@ -296,12 +300,98 @@ class ExecuteTest(BootstrapCase):
         self.assertIn("Would install Claude Code", text)
         self.assertIn("Would install Codex", text)
         self.assertIn("Would install Cursor", text)
+        self.assertIn("Would wait for the operator to sign in to Claude Code", text)
+        self.assertIn("claude auth login", text)
+        self.assertIn("codex login --device-auth", text)
+        self.assertIn("cursor-agent login", text)
         self.assertIn('steward apply --install --operator-approved "steward bootstrap"', text)
         self.assertIn("Dry run: nothing was changed.", text)
         self.assertNotIn("Bootstrap finished", text)
         self.assertFalse((self.machine.etc / "machine.json").exists())
         self.assertFalse((self.machine.etc / "agents.json").exists())
         self.assertFalse(bs.settings_path().exists())
+
+
+class SignInTest(BootstrapCase):
+    def plant_status(self, name: str, body: str, exit_code: int = 0) -> None:
+        folder = self.machine.home / ".local" / "bin"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / name
+        path.write_text(
+            "#!/bin/sh\n"
+            f"printf '%s\\n' {json.dumps(body)}\n"
+            f"exit {exit_code}\n",
+            encoding="utf-8",
+        )
+        path.chmod(0o755)
+
+    def test_signed_in_uses_vendor_status_only(self):
+        self.plant_status("claude", '{"authMethod":"claude.ai"}', 0)
+        self.plant_status("codex", "Logged in using ChatGPT", 0)
+        self.plant_status("cursor-agent", "Logged in as operator", 0)
+        self.assertTrue(agents.signed_in("claude-code"))
+        self.assertTrue(agents.signed_in("codex"))
+        self.assertTrue(agents.signed_in("cursor"))
+        self.assertTrue(bs.signins_done(SETTINGS))
+
+    def test_not_signed_in_when_status_says_so(self):
+        self.plant_status("claude", '{"authMethod":"none"}', 1)
+        self.plant_status("codex", "Not logged in", 0)
+        self.plant_status("cursor-agent", "Not authenticated", 0)
+        self.assertFalse(agents.signed_in("claude-code"))
+        self.assertFalse(agents.signed_in("codex"))
+        self.assertFalse(agents.signed_in("cursor"))
+        self.assertFalse(bs.signins_done(SETTINGS))
+
+    def test_signins_run_pauses_with_vendor_login_commands(self):
+        self.plant_status("claude", "ok", 0)
+        self.plant_status("codex", "Not logged in", 0)
+        self.plant_status("cursor-agent", "Not logged in", 0)
+        with self.assertRaises(bs.OperatorNeeded) as raised:
+            bs.signins_run(SETTINGS)
+        message = str(raised.exception)
+        self.assertIn("Do not paste tokens", message)
+        self.assertNotIn("Claude Code", message)
+        self.assertIn("Codex:", message)
+        self.assertIn("codex login --device-auth", message)
+        self.assertIn("Cursor:", message)
+        self.assertIn("cursor-agent login", message)
+        self.assertNotIn("auth.json", message)
+
+    def test_signins_run_skips_when_all_signed_in(self):
+        self.plant_status("claude", "ok", 0)
+        self.plant_status("codex", "Logged in using ChatGPT", 0)
+        self.plant_status("cursor-agent", "Logged in", 0)
+        output = io.StringIO()
+        with redirect_stdout(output):
+            bs.signins_run(SETTINGS)
+        self.assertTrue(bs.signins_done(SETTINGS))
+        self.assertIn("already signed in", output.getvalue())
+
+    def test_execute_stops_at_sign_ins_before_wiring(self):
+        self.plant_clis()
+        config = bs.save_settings(SETTINGS)
+        bs.machine_run(config)
+
+        def refuse(_config):
+            raise bs.OperatorNeeded("sign in first")
+
+        steps = []
+        for step in bs.STEPS:
+            if step.name == "sign-ins":
+                steps.append(bs.Step(step.name, step.summary, lambda _c: False, refuse, step.preview))
+            elif step.name in {"harnesses", "authorship", "apply", "doctor"}:
+                steps.append(bs.Step(
+                    step.name, step.summary, lambda _c: False,
+                    lambda _c, name=step.name: (_ for _ in ()).throw(AssertionError(f"{name} ran too early")),
+                    step.preview,
+                ))
+            else:
+                steps.append(step)
+        with mock.patch.object(bs, "STEPS", steps):
+            with self.assertRaisesRegex(bs.OperatorNeeded, "sign in first"):
+                bs.execute(config)
+        self.assertFalse((self.machine.etc / "agents.json").exists())
 
 
 if __name__ == "__main__":

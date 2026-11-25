@@ -49,7 +49,7 @@ class AgentsConfigTest(EnvironmentCase):
         self.assertIn("no agents.json", config.source)
         (self.machine.home / ".codex").mkdir()
         with mock.patch("steward.agents.shutil.which",
-                        side_effect=lambda name: "/usr/bin/cursor" if name == "cursor" else None):
+                        side_effect=lambda name, path=None: "/usr/bin/cursor" if name == "cursor" else None):
             self.assertEqual(agents.detected(), ["codex", "cursor"])
             self.assertEqual(agents.load().review_agent, "codex")
         (self.machine.home / ".claude").mkdir()
@@ -60,6 +60,20 @@ class AgentsConfigTest(EnvironmentCase):
     def test_installed_harness_that_is_not_wired_fails(self):
         (self.machine.home / ".claude").mkdir()
         self.agents_json({"agents": ["codex"], "skills": ["steward", "todo"], "review_agent": "codex", "mcp": {}})
+        result = self.machine.run("doctor", "agent-wiring")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("claude-code", result.stdout)
+        self.assertIn("not wired", result.stdout)
+
+    def test_signed_in_harness_that_is_not_wired_fails(self):
+        folder = self.machine.home / ".local" / "bin"
+        folder.mkdir(parents=True, exist_ok=True)
+        claude = folder / "claude"
+        claude.write_text("#!/bin/sh\nprintf '%s\\n' 'logged in'\nexit 0\n", encoding="utf-8")
+        claude.chmod(0o755)
+        self.agents_json({"agents": ["codex"], "skills": ["steward", "todo"], "review_agent": "codex", "mcp": {}})
+        self.assertFalse((self.machine.home / ".claude").exists())
+        self.assertTrue(agents.signed_in("claude-code"))
         result = self.machine.run("doctor", "agent-wiring")
         self.assertEqual(result.returncode, 1)
         self.assertIn("claude-code", result.stdout)
