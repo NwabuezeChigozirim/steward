@@ -1,11 +1,11 @@
-"""steward bootstrap (D96, with the core install from D100).
+"""steward bootstrap (D96, with the core install from D100 and D101).
 
 Installs Steward on a fresh machine, installs Claude Code, Codex, and Cursor when their CLIs are
-missing, and installs the core enforcement: commit-authorship Git hooks, then steward apply --install.
-Running bootstrap is the operator's approval for that install. It does not install packages, SSH
-changes, Docker, Tailscale, or a hosting platform. Those run when the operator enables the capability
-that owns them. Each step checks whether it is already done, so running bootstrap again continues
-where it stopped.
+missing, walks the operator through signing in to each harness, then installs the core enforcement:
+agents.json, commit-authorship Git hooks, and steward apply --install. Running bootstrap is the
+operator's approval for that install. It does not install packages, SSH changes, Docker, Tailscale,
+or a hosting platform. Those run when the operator enables the capability that owns them. Each step
+checks whether it is already done, so running bootstrap again continues where it stopped.
 """
 
 import json
@@ -323,6 +323,60 @@ def agents_run(_config: dict) -> None:
         run_vendor(vendor)
 
 
+# Documented vendor login commands for a headless machine. Bootstrap never runs them, invents
+# credentials, or reads credential files; the operator runs them and bootstrap re-checks (D101).
+SIGN_INS = (
+    ("claude-code", "Claude Code",
+     "claude auth login\n"
+     "    Complete the browser or paste-code flow the CLI prints.\n"
+     "    Confirm with: claude auth status"),
+    ("codex", "Codex",
+     "codex login --device-auth\n"
+     "    Open the URL it prints, sign in to ChatGPT, and enter the one-time code.\n"
+     "    (Or run: codex login, when a local browser or SSH callback forward is available.)\n"
+     "    Confirm with: codex login status"),
+    ("cursor", "Cursor",
+     "NO_OPEN_BROWSER=1 cursor-agent login\n"
+     "    Open the URL it prints and complete sign-in in a browser.\n"
+     "    Confirm with: cursor-agent status"),
+)
+
+
+def signins_done(_config: dict) -> bool:
+    return all(agents.signed_in(name) for name, _label, _how in SIGN_INS)
+
+
+def signins_preview(_config: dict) -> None:
+    for name, label, how in SIGN_INS:
+        if agents.signed_in(name):
+            print(f"  {label}: already signed in")
+        else:
+            print(f"  Would wait for the operator to sign in to {label}:")
+            print(f"    {how}")
+
+
+def signins_run(_config: dict) -> None:
+    missing = []
+    for name, label, how in SIGN_INS:
+        if agents.signed_in(name):
+            log(f"{name} already signed in")
+            print(f"{label}: already signed in")
+            continue
+        missing.append((label, how))
+    if not missing:
+        return
+    lines = [
+        "Sign in to each of these yourself, then run steward bootstrap again.",
+        "Do not paste tokens or credential files into chat.",
+        "",
+    ]
+    for label, how in missing:
+        lines.append(f"{label}:")
+        lines.append(f"  {how}")
+        lines.append("")
+    raise OperatorNeeded("\n".join(lines).rstrip())
+
+
 def _agents_document(path: Path) -> dict:
     data = {"agents": list(agents.KNOWN_AGENTS), "skills": agents.core_skills(),
             "review_agent": "claude-code", "mcp": {}}
@@ -505,6 +559,8 @@ STEPS = [
          machine_done, machine_run, machine_preview),
     Step("agents", "Claude Code, Codex, and Cursor, installed when missing",
          agents_done, agents_run, agents_preview),
+    Step("sign-ins", "Operator signs in to Claude Code, Codex, and Cursor",
+         signins_done, signins_run, signins_preview),
     Step("harnesses", "agents.json for Claude Code, Codex, and Cursor",
          harness_done, harness_run, harness_preview),
     Step("authorship", "Commit-authorship Git hooks and the system Git identity",
