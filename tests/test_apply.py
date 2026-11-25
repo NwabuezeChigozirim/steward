@@ -163,10 +163,40 @@ class ApplyCommandTest(unittest.TestCase):
     def tearDown(self):
         self.machine.close()
 
-    def test_refuses_to_install(self):
+    def test_needs_a_mode_and_approval_to_install(self):
         result = self.machine.run("apply")
-        self.assertEqual(result.returncode, 3)
-        self.assertIn("not built yet", result.stderr)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("--install", result.stderr)
+        refused = self.machine.run("apply", "--install")
+        self.assertEqual(refused.returncode, 3)
+        self.assertIn("--operator-approved", refused.stderr)
+
+    def test_install_writes_layers_backs_up_and_then_matches(self):
+        import json
+        root = self.machine.home.parent / "root-fs"
+        env = {"STEWARD_INSTALL_ROOT": str(root)}
+        old = root / "etc" / "claude-code" / "CLAUDE.md"
+        old.parent.mkdir(parents=True)
+        old.write_text("old policy\n")
+        settings = root / str(self.machine.home).lstrip("/") / ".claude" / "settings.json"
+        settings.parent.mkdir(parents=True)
+        settings.write_text(json.dumps({"model": "keep-me"}))
+        result = self.machine.run("apply", "--install", "--operator-approved", "test", extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((root / "etc" / "claude-code" / "managed-settings.d" / "50-steward.json").is_file())
+        self.assertTrue((root / "etc" / "codex" / "requirements.toml").is_file())
+        self.assertTrue((root / "etc" / "cursor" / "hooks.json").is_file())
+        self.assertNotEqual(old.read_text(), "old policy\n")
+        backups = list(self.machine.backups.rglob("CLAUDE.md"))
+        self.assertEqual([b.read_text() for b in backups], ["old policy\n"])
+        data = json.loads(settings.read_text())
+        self.assertEqual(data["model"], "keep-me")
+        self.assertTrue(data["enabledPlugins"]["steward@steward-local"])
+        home = root / str(self.machine.home).lstrip("/")
+        self.assertTrue((home / ".codex" / "plugins" / "cache" / "steward-local" / "steward" / "plugin.json").is_file())
+        self.assertTrue((home / ".cursor" / "plugins" / "local" / "steward").is_dir())
+        again = self.machine.run("apply", "--install", "--operator-approved", "test", extra_env=env)
+        self.assertNotIn("wrote", again.stdout)
 
     def test_check_reports_and_keep_writes_tree(self):
         keep = self.machine.home / "staged"

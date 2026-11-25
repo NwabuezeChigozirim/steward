@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+# @command  bootstrap
+# @summary  Turn a fresh Ubuntu server into a Steward machine, step by step
+# @writes   yes
+# @risk     critical
+#
+# Usage: steward bootstrap start --name NAME --domain DOMAIN --operator-name "<Git name>"
+#                                --operator-email EMAIL --github-owner ACCOUNT
+#                                [--gate-host HOST] [--coolify-host HOST] [--operator-user NAME]
+#        steward bootstrap            (continue where it stopped)
+#        steward bootstrap status
+#
+# Only for a freshly installed machine (D93). Each step checks whether it is
+# already done, so running it again continues where it stopped. Steps that
+# only the operator can do (SSH key, Tailscale and agent sign-ins) stop the run
+# and say exactly what to do. Generated passwords go to the secrets home and are
+# never printed. The run ends when steward doctor passes.
+import argparse
+import os
+import sys
+
+from steward import EXIT_FAILED, EXIT_REFUSED, EXIT_USAGE
+from steward import bootstrap as bs
+from steward.config import ConfigError
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward bootstrap: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def parser() -> Parser:
+    top = Parser(prog="steward bootstrap", add_help=False)
+    actions = top.add_subparsers(dest="action", parser_class=Parser)
+    start = actions.add_parser("start", add_help=False)
+    for option in ("--name", "--domain", "--operator-name", "--operator-email", "--github-owner"):
+        start.add_argument(option, required=True)
+    for option in ("--gate-host", "--coolify-host", "--operator-user"):
+        start.add_argument(option)
+    actions.add_parser("status", add_help=False)
+    return top
+
+
+def status() -> int:
+    for step in bs.STEPS:
+        try:
+            done = step.done(bs.settings())
+        except (ConfigError, OSError, ValueError):
+            done = False
+        print(f"  {'done   ' if done else 'pending'}  {step.name:<15} {step.summary}")
+    return 0
+
+
+def run() -> int:
+    config = bs.settings()
+    for step in bs.STEPS:
+        if step.done(config):
+            continue
+        print(f"== {step.name}: {step.summary}", flush=True)
+        bs.log(f"step {step.name} started")
+        try:
+            step.run(config)
+        except bs.OperatorNeeded as need:
+            print(f"\nWaiting for the operator at step {step.name}:\n{need}")
+            return EXIT_REFUSED
+        if not step.done(config):
+            raise ConfigError(f"step {step.name} ran but its result could not be confirmed; see "
+                              f"{bs.state() / 'log.txt'}")
+        bs.log(f"step {step.name} done")
+    print("Bootstrap finished: every step is done and steward doctor passes.")
+    return 0
+
+
+def main(args: list[str]) -> int:
+    opts = parser().parse_args(args)
+    if os.geteuid() != 0:
+        print("steward bootstrap: run it as root on the new machine", file=sys.stderr)
+        return EXIT_REFUSED
+    try:
+        if opts.action == "status":
+            return status()
+        if opts.action == "start":
+            bs.save_settings({k: v for k, v in vars(opts).items() if k != "action"})
+        return run()
+    except (ConfigError, OSError) as error:
+        print(f"steward bootstrap: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

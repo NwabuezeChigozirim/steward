@@ -219,3 +219,12 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | # | Decision |
 |---|---|
 | D90 | Files arriving through the phone inbox are logged and old ones are flagged for removal; a command saves screenshots or screen recordings from a test run into the project's artifacts. Not chosen: a phone-safety guard, and limiting the capability to the dev role. |
+
+### rebuild (operator, 2026-11-25)
+
+| # | Decision |
+|---|---|
+| D92 | The first machine is wiped and rebuilt from a fresh OS with Steward. Nothing is carried over: code lives in its Git remotes, and all data, app state, secrets and sign-ins on the machine are given up. |
+| D93 | `steward bootstrap` turns a fresh Ubuntu 24.04 into a Steward machine in re-runnable steps: base system and SSH hardening, Docker with containers bound to the loopback address by default, Tailscale, Coolify at a pinned version with its admin ports private, Authentik as the login gate with MFA, the three agents pinned, then Steward itself; it ends when `steward doctor` passes. The operator does every sign-in (device codes). It is built before the wipe and first runs on the rebuilt machine. |
+| D94 | On the rebuilt machine the agents still run as root; a dedicated agent account stays a parked to-do. The same hostnames and the same platform (Coolify, Traefik, Authentik) are used. |
+| D95 | Each machine's own settings repository is a private GitHub repository, so a machine's settings survive a wipe and rule proposals become real pull requests. |

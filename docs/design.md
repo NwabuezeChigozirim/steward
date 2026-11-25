@@ -435,7 +435,7 @@ Read-only parts come first, so they are useful on the first machine with no risk
 5. `steward hook`, the logger, the guards, the session hint and the answer log, tested against recorded hook payloads from each agent; `steward decisions`. Done: seven guards, `bin/steward-hook`, `steward mistake`, `steward decisions`, `steward mcp-run`; checked in live Codex and Cursor sessions.
 6. Capabilities, ported from the first machine's scripts and runbooks.
 7. `steward review` and the pull-request flow. Done: the review agent only sorts events into types; Steward checks its answer strictly and counts; proposals are written in a separate worktree, verified (a guard must block the real past mistake), committed as the operator's change and opened as draft pull requests on GitHub. Tried with Claude Code headless.
-8. Install on a fresh machine and prove that `apply` and `doctor` pass from zero (D32).
+8. Install on a fresh machine and prove that `apply` and `doctor` pass from zero (D32). Now `steward bootstrap` (D93, `docs/bootstrap.md`) and `steward apply --install`; the first run is the rebuilt first machine.
 9. Move the first machine onto Steward (section 14).
 
 Each step ends in a state that can be checked, and each is reviewed before the next.

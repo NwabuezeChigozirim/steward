@@ -5,6 +5,7 @@
 # @risk     high
 #
 # Usage: steward apply --check | --dry-run [--keep <new-directory>] [--json]
+#        steward apply --install --operator-approved "<...>"
 #
 # Renders both layers for every agent in agents.json (or the built-in default):
 # the enforcement layer (policy, hooks) for each agent's machine-level
@@ -15,8 +16,10 @@
 #   --check     exit 1 when anything differs from the live setup or fails validation
 #   --dry-run   the same report; exit 1 only when validation fails
 #   --keep DIR  keep the rendered tree in DIR, which must not exist yet
+#   --install   write the enforcement layer to its live places and install each
+#               agent's plugin, backing up what was there, then check again
 #
-# Installing is not built yet: without --check or --dry-run this refuses.
+# Installing changes every agent's machine-wide setup: only when the operator asks.
 import argparse
 import json
 import sys
@@ -33,18 +36,55 @@ class Parser(argparse.ArgumentParser):
         sys.exit(EXIT_USAGE)
 
 
+def install(opts) -> int:
+    from steward import events, todos
+    from steward import install as installer
+    if not opts.operator_approved:
+        print("steward apply: --install changes every agent's setup; give --operator-approved", file=sys.stderr)
+        return EXIT_REFUSED
+    try:
+        config = agents.load()
+        context, artifacts = render.render_all(config)
+        with tempfile.TemporaryDirectory(prefix="steward-apply-") as scratch:
+            render.write_tree(artifacts, Path(scratch))
+            problems, _ = render.validate(Path(scratch), artifacts)
+        if problems:
+            for subject, problem in problems:
+                print(f"  ! {subject}: {problem}", file=sys.stderr)
+            print("steward apply: the rendered files are not valid; nothing installed", file=sys.stderr)
+            return EXIT_FAILED
+        folder = installer.backup_dir()
+        changed = installer.enforcement(artifacts, folder)
+        done = installer.plugins(artifacts, config.agents, Path(context.admin_home), folder)
+    except (ConfigError, ValueError, OSError) as error:
+        print(f"steward apply: {error}", file=sys.stderr)
+        return EXIT_FAILED
+    for target in changed:
+        print(f"  wrote {target}")
+    for line in done:
+        print(f"  {line}")
+    print(f"Backups of replaced files: {folder}" if folder.exists() else "Nothing was replaced.")
+    events.record_anywhere("manual", todos.current_agent(), f"steward apply --install: {len(changed)} files, "
+                           f"{len(done)} plugins; approval: {opts.operator_approved}")
+    return 0
+
+
 def main(args: list[str]) -> int:
     parser = Parser(prog="steward apply", add_help=False)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--install", action="store_true")
+    parser.add_argument("--operator-approved")
     parser.add_argument("--keep")
     parser.add_argument("--json", action="store_true")
     opts = parser.parse_args(args)
 
-    if not (opts.check or opts.dry_run):
-        print("steward apply: installing is not built yet. Run: steward apply --check", file=sys.stderr)
-        return EXIT_REFUSED
+    if not (opts.check or opts.dry_run or opts.install):
+        print("steward apply: choose --check, --dry-run or --install", file=sys.stderr)
+        return EXIT_USAGE
+    if opts.install:
+        return install(opts)
     keep = Path(opts.keep) if opts.keep else None
     if keep is not None and (keep.exists() or keep.is_symlink()):
         print(f"steward apply: {keep} already exists; --keep needs a new directory", file=sys.stderr)
