@@ -1,0 +1,7 @@
+{
+  "_note": "The daily review of the shared mistake log, the ledger and rule proposals (design section 11, D19-D23, D30-D31).",
+  "name": "mistake-loop",
+  "summary": "Daily review that turns repeated agent mistakes into proposed rules",
+  "requires": [],
+  "settings": ["agents"]
+}

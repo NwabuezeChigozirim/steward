@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+# @command  review
+# @summary  Sort logged mistakes into types and propose a rule for each repeated one
+# @writes   yes
+# @risk     medium
+#
+# Usage: steward review run [--propose] [--agent NAME] [--dry-run]
+#        steward review digest
+#        steward review ledger
+#        steward review show <type-id>
+#        steward review propose <type-id> [--agent NAME] [--dry-run]
+#        steward review dismiss <type-id> --operator-approved "<...>"
+#
+# run sends the events logged since the last review to the review agent
+# (agents.json review_agent), which sorts them into mistake types; Steward
+# checks the answer and counts. It exits at once when nothing is new (D31).
+# A type seen twice (once for secrets, exposure or destruction) is due. With
+# --propose, up to three due types get a proposal: the agent writes the fix
+# on a branch, Steward verifies it (a guard must block the real past
+# mistake), commits it as the operator's change and opens a draft pull request
+# when the repository is on GitHub. Merging is the operator's approval (D30).
+import argparse
+import sys
+
+from steward import EXIT_FAILED, EXIT_USAGE, agents, events
+from steward import review as rv
+from steward.config import ConfigError
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward review: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def parser() -> Parser:
+    top = Parser(prog="steward review", add_help=False)
+    actions = top.add_subparsers(dest="action", required=True, parser_class=Parser)
+    run = actions.add_parser("run", add_help=False)
+    run.add_argument("--propose", action="store_true")
+    run.add_argument("--agent")
+    run.add_argument("--dry-run", action="store_true")
+    actions.add_parser("digest", add_help=False)
+    actions.add_parser("ledger", add_help=False)
+    actions.add_parser("show", add_help=False).add_argument("id")
+    propose = actions.add_parser("propose", add_help=False)
+    propose.add_argument("id")
+    propose.add_argument("--agent")
+    propose.add_argument("--dry-run", action="store_true")
+    dismiss = actions.add_parser("dismiss", add_help=False)
+    dismiss.add_argument("id")
+    dismiss.add_argument("--operator-approved", required=True)
+    return top
+
+
+def review_agent(chosen: str | None) -> str:
+    if chosen:
+        return chosen
+    try:
+        return agents.load().review_agent
+    except ConfigError:
+        return "claude-code"  # D34 default
+
+
+def line(entry: dict) -> str:
+    return (f"  {entry['id']:<36} {entry['status']:<9} seen {entry['count']}/{rv.threshold(entry)}  "
+            f"{entry['ladder']:<8} {entry['scope']}")
+
+
+def propose_one(entry: dict, agent: str) -> bool:
+    try:
+        where = rv.propose(entry, agent)
+        print(f"  proposed {entry['id']}: {where}")
+        return True
+    except ConfigError as error:
+        print(f"  could not propose {entry['id']}: {error}")
+        events.record_anywhere("tool-failed", "steward", f"rule proposal {entry['id']} failed: {error}")
+        return False
+
+
+def main(args: list[str]) -> int:
+    opts = parser().parse_args(args)
+    try:
+        entries = rv.ledger()
+        if opts.action == "run":
+            installed = rv.mark_installed(entries)
+            if installed:
+                print(f"Rules now installed: {', '.join(installed)}")
+            fresh = rv.new_events()
+            if not fresh:
+                print(f"Nothing new since {rv.last_reviewed() or 'the start'}.")
+            elif opts.dry_run:
+                print(f"Would send {len(fresh)} new events to {review_agent(opts.agent)} to sort into mistake types.")
+            else:
+                answer = rv.run_agent(review_agent(opts.agent), "sort", rv.prompt(fresh, entries), rv.ledger_dir().parent)
+                new_types, assigned = rv.parse_answer(answer, fresh, entries)
+                changed = rv.apply(fresh, new_types, assigned)
+                rv.advance(fresh)
+                print(f"Sorted {len(fresh)} events: {len(new_types)} new types, {len(changed)} types counted, "
+                      f"{sum(1 for t in assigned.values() if t is None)} not mistakes.")
+            ready = rv.due(rv.ledger())
+            for entry in ready:
+                print(line(entry) + "  DUE")
+            if opts.propose and not opts.dry_run:
+                failures = [e["id"] for e in ready[:3] if not propose_one(e, review_agent(opts.agent))]
+                return EXIT_FAILED if failures else 0
+            return 0
+        if opts.action == "digest":
+            waiting = [e for e in entries.values() if e["status"] == "proposed"]
+            for entry in waiting:
+                print(f"  {entry['id']}: {entry['summary']}\n    {entry['proposal']}")
+            for entry in rv.due(entries):
+                print(f"  {entry['id']} is due for a proposal" + (" (its rule came back broken)"
+                                                                   if entry["status"] == "broken" else ""))
+            if not waiting and not rv.due(entries):
+                print("No rule proposals wait for the operator.")
+            return 0
+        if opts.action == "ledger":
+            for entry in sorted(entries.values(), key=lambda e: (-e["count"], e["id"])):
+                print(line(entry))
+            if not entries:
+                print("The ledger is empty.")
+            return 0
+        if opts.id not in entries:
+            raise ConfigError(f"no mistake type {opts.id}")
+        entry = entries[opts.id]
+        if opts.action == "show":
+            print(line(entry))
+            for key in ("summary", "wrong", "right", "proposal"):
+                print(f"  {key}: {entry[key]}")
+            for item in entry["evidence"]:
+                print(f"    {item['time']} {item['kind']}: {item['summary']}")
+            return 0
+        if opts.action == "propose":
+            if opts.dry_run:
+                print(f"Would have {review_agent(opts.agent)} write a {entry['ladder']} fix in "
+                      f"{rv.target_repository(entry)} on branch steward/rule-{entry['id']}, verify it and commit it")
+                return 0
+            return 0 if propose_one(entry, review_agent(opts.agent)) else EXIT_FAILED
+        entry["status"] = "dismissed"
+        rv.save(entry)
+        events.record_anywhere("manual", "steward", f"mistake type {entry['id']} dismissed; approval: "
+                               f"{opts.operator_approved}")
+        print(f"Dismissed {entry['id']}; it will not be proposed again.")
+        return 0
+    except ConfigError as error:
+        print(f"steward review: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

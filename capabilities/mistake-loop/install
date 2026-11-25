@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Install mistake-loop: a nightly timer that reviews new mistakes and proposes rules, in a bounded slice.
+Usage: install [--dry-run]"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import paths  # noqa: E402
+
+UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
+STEWARD = paths.framework_root() / "bin" / "steward"
+files = {UNITS / "steward-review.service": f"[Unit]\nDescription=Steward: review new agent mistakes\n\n[Service]\n"
+                                          f"Type=oneshot\nExecStart={STEWARD} review run --propose\nCPUQuota=100%\n"
+                                          "MemoryMax=3G\nTimeoutStartSec=2h\n",
+         UNITS / "steward-review.timer": "[Unit]\nDescription=Steward: mistake review nightly\n\n[Timer]\n"
+                                         "OnCalendar=*-*-* 04:13\nRandomizedDelaySec=20m\nPersistent=true\n\n"
+                                         "[Install]\nWantedBy=timers.target\n"}
+if "--dry-run" in sys.argv[1:]:
+    print("Would write " + ", ".join(str(p) for p in files) + " and enable the timer")
+    sys.exit(0)
+for path, content in files.items():
+    path.write_text(content)
+subprocess.run(["systemctl", "daemon-reload"], check=True)
+subprocess.run(["systemctl", "enable", "--now", "steward-review.timer"], check=True)
+print("Installed mistake-loop: the review runs nightly and skips nights with nothing new.")

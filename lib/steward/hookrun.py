@@ -54,6 +54,14 @@ def todo_summary(cwd: str = "") -> str:
                 parts.append(f"after the last reboot: {len(result['problems'])} problems: steward reboot --status")
         except (ValueError, OSError):
             pass
+    if "mistake-loop" in paths.enabled_capabilities():
+        from steward import review
+        try:
+            waiting = [e for e in review.ledger().values() if e["status"] in ("proposed", "broken")]
+        except Exception:  # the session line must never fail
+            waiting = []
+        if waiting:
+            parts.append(f"{len(waiting)} rule proposals wait for the operator: steward review digest")
     if "secrets" in paths.enabled_capabilities():
         from steward import secretsindex
         try:
