@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
 # @command  bootstrap
-# @summary  Install Steward and wire the harnesses already on this machine
+# @summary  Install Steward, the three harnesses, and the core enforcement
 # @writes   yes
 # @risk     high
 #
-# Usage: steward bootstrap start --name NAME --operator-name "<Git name>" --operator-email EMAIL
-#        steward bootstrap            (continue where it stopped)
+# Usage: steward bootstrap start --name NAME --operator-name "<Git name>" --operator-email EMAIL [--dry-run]
+#        steward bootstrap [--dry-run]
 #        steward bootstrap status
 #
-# Creates the machine repository, the operator identity, and the secrets index,
-# then writes agents.json for the harnesses that are installed (D99). It does
-# not install packages, Docker, Tailscale, or a hosting platform. Running it
-# again continues at the first step that is not done. The doctor result is
-# printed and recorded.
+# Creates the machine repository, the operator identity, and the secrets index.
+# Installs Claude Code, Codex, and Cursor when those CLIs are missing, using
+# each vendor's installer and no Steward-chosen version. Writes agents.json for
+# those three. If a CLI is still missing, it writes no agents.json. Installs
+# the commit-authorship Git hooks, then runs steward apply --install. Running
+# bootstrap is the operator's approval for that install; it does not ask again.
+# It runs steward doctor and uses doctor's exit code. It does not report
+# success when doctor fails. It does not install packages, Docker, Tailscale,
+# or a hosting platform. --dry-run shows the changes and makes none. A failed
+# step leaves earlier steps in place; running it again continues there.
 import argparse
 import os
+import subprocess
 import sys
 
 from steward import EXIT_FAILED, EXIT_REFUSED, EXIT_USAGE
@@ -39,46 +45,42 @@ def parser() -> Parser:
 
 
 def status() -> int:
+    try:
+        config = bs.settings()
+    except ConfigError:
+        config = None
     for step in bs.STEPS:
         try:
-            done = step.done(bs.settings())
-        except (ConfigError, OSError, ValueError):
+            done = config is not None and step.done(config)
+        except (ConfigError, OSError, ValueError, KeyError, subprocess.SubprocessError):
             done = False
         print(f"  {'done   ' if done else 'pending'}  {step.name:<15} {step.summary}")
     return 0
 
 
-def run() -> int:
-    config = bs.settings()
-    for step in bs.STEPS:
-        if step.done(config):
-            continue
-        print(f"== {step.name}: {step.summary}", flush=True)
-        bs.log(f"step {step.name} started")
-        try:
-            step.run(config)
-        except bs.OperatorNeeded as need:
-            print(f"\nWaiting for the operator at step {step.name}:\n{need}")
-            return EXIT_REFUSED
-        if not step.done(config):
-            raise ConfigError(f"step {step.name} ran but its result could not be confirmed; see "
-                              f"{bs.state() / 'log.txt'}")
-        bs.log(f"step {step.name} done")
-    print("Bootstrap finished: every step is done and steward doctor passes.")
-    return 0
-
-
 def main(args: list[str]) -> int:
-    opts = parser().parse_args(args)
+    dry_run = "--dry-run" in args
+    opts = parser().parse_args([arg for arg in args if arg != "--dry-run"])
     if os.geteuid() != 0:
         print("steward bootstrap: run it as root on the new machine", file=sys.stderr)
         return EXIT_REFUSED
     try:
         if opts.action == "status":
             return status()
+        config = None
         if opts.action == "start":
-            bs.save_settings({k: v for k, v in vars(opts).items() if k != "action"})
-        return run()
+            given = {key: value for key, value in vars(opts).items() if key != "action"}
+            config = bs.validated_settings(given)
+            if dry_run:
+                print(f"Would save bootstrap settings for {config['name']}.")
+            else:
+                bs.save_settings(given)
+                config = None
+        bs.execute(config, dry_run=dry_run)
+        return 0
+    except bs.OperatorNeeded as need:
+        print(f"\nWaiting for the operator:\n{need}")
+        return EXIT_REFUSED
     except (ConfigError, OSError) as error:
         print(f"steward bootstrap: {error}", file=sys.stderr)
         return EXIT_FAILED
