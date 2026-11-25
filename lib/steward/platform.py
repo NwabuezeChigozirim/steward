@@ -1,4 +1,4 @@
-"""The hosting platform (D70-D73): Coolify (workloads), Traefik (web entry point), Authentik (login gate).
+"""The hosting platform (D70-D73, D102): Coolify (workloads), Traefik (web entry point), Authentik (login gate).
 
 config/platform.json:
 
@@ -10,13 +10,18 @@ config/platform.json:
      "pins": {"coolify": "4.7.6", "traefik": "v3.6", "authentik": "2025.10.3"},
      "gate_users": ["operator"],
      "coolify_allowed_ips": ["127.0.0.1", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48"],
-     "docker_note": null, "coolify_install_verified": null}
+     "docker_note": null, "coolify_install_verified": null, "project_zone": "apps.example.com"}
 
 coolify_token names a file in the secrets home. API responses are reduced to SAFE_FIELDS before anything
 else sees them, because Coolify's records carry webhook secrets and passwords.
+
+project_zone is optional and personal: it lives only in the machine repository. When it is set, a new
+project app is one short name under that zone. The wildcard is already in DNS. Leave it unset when the
+machine has no such zone.
 """
 
 import json
+import re
 import subprocess
 import time
 import urllib.error
@@ -28,9 +33,10 @@ from steward.config import ConfigError, read_optional
 
 KEYS = {"coolify_api", "coolify_token", "coolify_mcp_url", "coolify_container", "coolify_db", "proxy_container",
         "proxy_compose", "authentik_server", "authentik_db", "pins", "gate_users", "coolify_allowed_ips",
-        "docker_note", "coolify_install_verified"}
+        "docker_note", "coolify_install_verified", "project_zone"}
 # Localhost and the Tailscale CGNAT ranges. An empty Coolify allowlist means anywhere, which is not this list.
 DEFAULT_ALLOWED_IPS = ["127.0.0.1", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 SAFE_FIELDS = ("uuid", "name", "fqdn", "docker_registry_image_name", "docker_registry_image_tag", "status",
                "limits_cpus", "limits_memory", "ports_exposes", "ports_mappings", "health_check_enabled",
                "deployment_uuid", "resource_uuid", "message", "environment_id")
@@ -45,7 +51,7 @@ def settings() -> dict:
                 "proxy_container": "coolify-proxy", "proxy_compose": "/data/coolify/proxy/docker-compose.yml",
                 "authentik_server": None, "authentik_db": None, "pins": {}, "gate_users": [],
                 "coolify_allowed_ips": list(DEFAULT_ALLOWED_IPS), "docker_note": None,
-                "coolify_install_verified": None}
+                "coolify_install_verified": None, "project_zone": None}
     data = {**defaults, **data}
     if not isinstance(data["pins"], dict) or set(data["pins"]) - set(COMPONENTS) or not all(
             isinstance(v, str) and v for v in data["pins"].values()):
@@ -62,7 +68,46 @@ def settings() -> dict:
     for key in ("docker_note", "coolify_install_verified"):
         if data[key] is not None and (not isinstance(data[key], str) or not data[key].strip()):
             raise ConfigError(f"{path}: {key} must be text or null")
+    if data["project_zone"] is not None:
+        data["project_zone"] = hostname(data["project_zone"], f"{path}: project_zone")
+        if "." not in data["project_zone"]:
+            raise ConfigError(f"{path}: project_zone must be a domain of at least two labels, such as apps.example.com")
     return data
+
+
+def hostname(value, where: str) -> str:
+    """A DNS hostname: lowercase, no scheme, port, path, or wildcard."""
+    if not isinstance(value, str):
+        raise ConfigError(f"{where} must be a hostname")
+    name = value.strip().lower().rstrip(".")
+    labels = name.split(".") if name else []
+    if not labels or any(not LABEL.match(label) for label in labels):
+        raise ConfigError(f"{where} must be a hostname, with no scheme, port, path, or wildcard")
+    return name
+
+
+def project_host(zone: str | None, host: str) -> str:
+    """The host a new project app is served on.
+
+    With no project zone, the host is unchanged apart from surrounding whitespace. With a zone, it must be
+    one short name under that zone. The wildcard for the zone is already in DNS.
+    """
+    if not isinstance(host, str) or not host.strip():
+        raise ConfigError("host must be a hostname")
+    if not zone:
+        return host.strip()
+    zone = hostname(zone, "project_zone")
+    try:
+        name = hostname(host, "host")
+    except ConfigError:
+        name = ""
+    label, separator, rest = name.partition(".")
+    if separator and rest == zone and LABEL.match(label):
+        return name
+    raise ConfigError(
+        f"host {host.strip()} is outside the project zone {zone}. "
+        f"Choose a short name and pass --host <name>.{zone}. "
+        "Do not buy a domain and do not use any other hostname. The wildcard is already in DNS.")
 
 
 def safe(record: dict) -> dict:

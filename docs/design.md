@@ -85,7 +85,7 @@ docs/
 
 ### Policy
 
-`core/policy.md` is the whole always-loaded policy. Each enabled capability appends its `policy.md`, in name order. The proposed text is the current policy with one change: it no longer tells the agent to install tools with `steward tool add`. That sentence moves into the tools capability, which is optional, and the core policy must not name a command that may be absent. The ceilings sentence stays, because it is principle 11. `core/policy.md` is unchanged until this revision is approved and the build starts.
+`core/policy.md` is the whole always-loaded policy. Each enabled capability appends its `policy.md`, in name order. The machine repository's `rules/policy/*.md` is appended after that, in file-name order, so a machine rule can tighten a capability rule. Personal facts, including hostnames, belong in those files and in `config/`, not in the catalog. The proposed text is the current policy with one change: it no longer tells the agent to install tools with `steward tool add`. That sentence moves into the tools capability, which is optional, and the core policy must not name a command that may be absent. The ceilings sentence stays, because it is principle 11. `core/policy.md` is unchanged until this revision is approved and the build starts.
 
 ### Hook engine
 
@@ -179,7 +179,7 @@ Discovery order for commands, checks, and guards:
 3. Each enabled capability in the catalog.
 4. The core.
 
-The generator reads the same enabled set when it appends policy. A name that exists in both the machine repository and the catalog is an error, reported by `doctor` and by `capability check`. A command name used twice is an error.
+The generator reads the same enabled set when it appends policy, then appends `rules/policy/*.md` from the machine repository. A name that exists in both the machine repository and the catalog is an error, reported by `doctor` and by `capability check`. A command name used twice is an error.
 
 ## 5. The machine repository
 
@@ -194,6 +194,7 @@ The generator reads the same enabled set when it appends policy. A name that exi
   decisions/                # kept decisions, one JSON file each
   rules/checks/             # checks from the mistake loop
   rules/guards/
+  rules/policy/             # machine rules, appended to the rendered policy
   commands/
   todo/
 ```
@@ -214,7 +215,7 @@ The model has six parts:
 
 | Part | Shape |
 |---|---|
-| Policy | One Markdown document: the core policy, then each enabled capability's `policy.md` |
+| Policy | One Markdown document: the core policy, then each enabled capability's `policy.md`, then the machine repository's `rules/policy/*.md` |
 | Hooks | Six events: `session-start`, `prompt`, `before-tool`, `after-tool`, `tool-failed`, `session-end`. Each is a command, `steward-hook --agent <harness> <event>`, and a timeout. A harness with no matching event omits it, and `agent-wiring` reports the gap |
 | Skills | `skills/<name>/SKILL.md` with `name` and `description` only |
 | Commands | A name, a summary, the `steward` command to run, and an argument hint. The core list is `/todo`, `/doctor`, and `/status`. A capability does not add a slash command; its work is a `steward` command |
@@ -263,7 +264,7 @@ Carried from the current adapters and from `docs/agent-hooks.md` (verified 2026-
 `steward bootstrap` is the one fresh-machine command. It is safe to run again. D100 replaces the part of D96 that stopped after wiring harnesses already on the machine. D101 adds the operator sign-in walkthrough after the CLIs are installed and before authorship and apply. D99 is unchanged: when `agents.json` is absent, `steward apply` still wires only the harnesses it can see.
 
 1. Require Python 3.11 or later. The framework tree is already on the machine, at `/opt/steward` or at `STEWARD_HOME`.
-2. Create `/etc/steward` when it is missing: `machine.json`, `config/`, `commands/`, `rules/checks/`, `rules/guards/`, `decisions/`, `todo/`, `notes/`, `capabilities/`, and an empty `secrets.json`. Create `/var/lib/steward` and the secrets home at mode 0700. The operator's Git name and email go in `config/identity.json`, which is where commit-authorship reads them. Bootstrap refuses to invent them.
+2. Create `/etc/steward` when it is missing: `machine.json`, `config/`, `commands/`, `rules/checks/`, `rules/guards/`, `rules/policy/`, `decisions/`, `todo/`, `notes/`, `capabilities/`, and an empty `secrets.json`. Create `/var/lib/steward` and the secrets home at mode 0700. The operator's Git name and email go in `config/identity.json`, which is where commit-authorship reads them. Bootstrap refuses to invent them.
 3. Install Claude Code, Codex, and Cursor when their CLIs are not already present. The installers are the vendors' documented scripts, with no Steward-chosen version: `https://claude.ai/install.sh`, `https://chatgpt.com/codex/install.sh`, and `https://cursor.com/install`. Bootstrap records the version each CLI reports.
 4. Walk the operator through signing in to each harness (D101). Detect a signed-in session with that vendor's status command when possible. When a harness is not signed in, print that vendor's documented login, raise `OperatorNeeded`, and exit so a re-run continues. Bootstrap does not invent credentials, read credential files, or paste tokens.
 5. Write `agents.json` for those three harnesses. The review agent is Claude Code. If a CLI is still missing, bootstrap writes no `agents.json` and stops, so the loader is not left a file it rejects.

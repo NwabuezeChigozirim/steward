@@ -51,6 +51,12 @@ def build_context(config: agents.AgentsConfig) -> Context:
         fragment = capability / "policy.md"
         if fragment.is_file():
             policy += "\n" + fragment.read_text(encoding="utf-8")
+    policy_dir = paths.machine_root() / "rules" / "policy"
+    if policy_dir.is_dir():
+        for fragment in sorted(policy_dir.glob("*.md")):
+            text = fragment.read_text(encoding="utf-8").strip()
+            if text:
+                policy += "\n" + text + "\n"
     skills = {name: (root / "core" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
               for name in config.skills}
     slash = agents.slash_commands()

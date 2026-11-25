@@ -15,8 +15,11 @@
 # back to the previous tag and deploys again (D72). create makes an image app
 # with ceilings set and no automatic hostname, adds the private-web labels for
 # a private app (the default class), declares the host in exposure.json, then
-# deploys and verifies from outside (D59). Only the uuid, name, tags, status
-# and limits of apps are ever shown; Coolify's records hold secrets.
+# deploys and verifies from outside (D59). When config/platform.json sets
+# project_zone, --host must be one short name under that zone (D102). The
+# wildcard is already in DNS; this command does not buy a domain or call a
+# DNS provider. Only the uuid, name, tags, status and limits of apps are ever
+# shown; Coolify's records hold secrets.
 import argparse
 import base64
 import json
@@ -79,11 +82,12 @@ def main(args: list[str]) -> int:
     opts = parser.parse_args(args)
     try:
         config = pf.settings()
+        host = pf.project_host(config.get("project_zone"), opts.host) if opts.action == "create" else None
         if opts.action == "create" and opts.dry_run:
             print(f"Would create image app {opts.name} ({opts.image}:{opts.tag}, port {opts.port}) with "
                   f"{opts.cpus} CPUs and {opts.memory_mib} MiB and no automatic hostname; "
                   + ("add the private-web labels for " if opts.klass == "private" else "set the domain ")
-                  + f"{opts.host}; declare it {opts.klass} in exposure.json; deploy; verify from outside")
+                  + f"{host}; declare it {opts.klass} in exposure.json; deploy; verify from outside")
             return 0
         api = pf.Coolify(config)
         if opts.action == "list":
@@ -114,23 +118,23 @@ def main(args: list[str]) -> int:
                                      "name": opts.name, "domains": "", "instant_deploy": False,
                                      "limits_cpus": str(opts.cpus), "limits_memory": f"{opts.memory_mib}m"})
         if opts.klass == "private":
-            labels = pf.private_web_labels(uuid, opts.host, opts.port)
+            labels = pf.private_web_labels(uuid, host, opts.port)
             api.update(uuid, {"custom_labels": base64.b64encode(labels.encode()).decode(), "domains": ""})
         else:
-            api.update(uuid, {"domains": f"https://{opts.host}"})
+            api.update(uuid, {"domains": f"https://{host}"})
         path = paths.config_file("exposure")
         data = json.loads(path.read_text()) if path.exists() else {}
-        data.setdefault("hosts", []).append({"host": opts.host, "class": opts.klass, "why": opts.why, "owner": "operator"})
+        data.setdefault("hosts", []).append({"host": host, "class": opts.klass, "why": opts.why, "owner": "operator"})
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(data, indent=2) + "\n")
         exposure.load()
         status = api.wait(api.deploy(uuid))
         problems = [f"deployment {status}"] if status != "finished" else containers_ok(uuid)
-        entry = next(h for h in exposure.load()["hosts"] if h["host"] == opts.host.lower())
+        entry = next(h for h in exposure.load()["hosts"] if h["host"] == host)
         problems += [p for _, p, _ in exposure.outside_problems({**exposure.load(), "hosts": [entry]})]
         events.record_anywhere("manual", todos.current_agent(), f"app created: {opts.name} ({uuid}) {opts.klass} "
-                               f"{opts.host}; approval: {opts.operator_approved}")
-        print(f"Created {opts.name} ({uuid}) as {opts.klass} at {opts.host}." +
+                               f"{host}; approval: {opts.operator_approved}")
+        print(f"Created {opts.name} ({uuid}) as {opts.klass} at {host}." +
               (" Verified from outside." if not problems else " Problems: " + "; ".join(problems)))
         return 0 if not problems else EXIT_FAILED
     except (ConfigError, OSError) as error:

@@ -84,6 +84,50 @@ class SettingsTest(PlatformCase):
         with self.assertRaisesRegex(ConfigError, "cannot read the Coolify API token"):
             pf.Coolify(pf.settings())
 
+    def test_project_zone_is_a_hostname(self):
+        self.machine.config("platform", json.dumps({"project_zone": "Lab.Example.COM"}))
+        self.assertEqual(pf.settings()["project_zone"], "lab.example.com")
+        for bad in ("*.example.com", "https://lab.example.com", "lab.example.com/app", "example", "", 1):
+            self.machine.config("platform", json.dumps({"project_zone": bad}))
+            with self.assertRaisesRegex(ConfigError, "project_zone"):
+                pf.settings()
+
+    def test_project_host_stays_under_the_zone(self):
+        self.assertEqual(pf.project_host("lab.example.com", "Shop.lab.example.com"), "shop.lab.example.com")
+        self.assertEqual(pf.project_host("Lab.Example.COM", "shop.lab.example.com"), "shop.lab.example.com")
+        self.assertEqual(pf.project_host(None, " app.example.com "), "app.example.com")
+        for host in ("shop.example.com", "lab.example.com", "a.b.lab.example.com", "https://shop.lab.example.com",
+                     "*.lab.example.com"):
+            with self.assertRaisesRegex(ConfigError, "project zone"):
+                pf.project_host("lab.example.com", host)
+
+
+class AppCreateTest(PlatformCase):
+    def create(self, host: str):
+        return self.machine.run(
+            "app", "create", "shop", "--image", "example/shop", "--tag", "1", "--port", "8080", "--host", host,
+            "--class", "private", "--project", "p", "--environment", "production", "--cpus", "0.5",
+            "--memory-mib", "256", "--why", "the shop", "--operator-approved", "test", "--dry-run",
+            extra_env=self.env)
+
+    def test_dry_run_uses_one_short_name_under_the_zone(self):
+        self.machine.config("platform", json.dumps({"project_zone": "lab.example.com"}))
+        good = self.create("Shop.lab.example.com")
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertIn("shop.lab.example.com", good.stdout)
+        self.assertNotIn("Shop.lab.example.com", good.stdout)
+        self.assertIn("no automatic hostname", good.stdout)
+        bad = self.create("shop.example.com")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn("<name>.lab.example.com", bad.stderr)
+        self.assertIn("Do not buy a domain", bad.stderr)
+        self.assertIn("wildcard is already in DNS", bad.stderr)
+
+    def test_dry_run_without_a_zone_keeps_the_given_host(self):
+        result = self.create("app.example.com")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("app.example.com", result.stdout)
+
 
 class CoolifyApiTest(PlatformCase):
     def setUp(self):

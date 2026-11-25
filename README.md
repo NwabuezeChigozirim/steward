@@ -9,7 +9,7 @@ The core is the CLI, the policy, the hook engine, to-dos, operator decisions, th
 | File | Contents |
 |---|---|
 | [docs/overview.md](docs/overview.md) | What Steward is, how it fits together, and its 14 governing principles. Approved. |
-| [docs/decisions.md](docs/decisions.md) | The approved decisions D1–D101. |
+| [docs/decisions.md](docs/decisions.md) | The approved decisions D1–D102. |
 | [docs/design.md](docs/design.md) | The design: core, capabilities, harnesses, install. Approved. |
 | [docs/agent-hooks.md](docs/agent-hooks.md) | What Claude Code, Codex and Cursor do with hooks. |
 | [docs/agent-plugins.md](docs/agent-plugins.md) | What the three harnesses load as a plugin, skill, command, and MCP server. |

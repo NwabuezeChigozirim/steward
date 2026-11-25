@@ -107,6 +107,7 @@ class MachineRepositoryTest(BootstrapCase):
         author = subprocess.run(["git", "-C", str(self.machine.etc), "log", "-1", "--format=%an <%ae>"],
                                 capture_output=True, text=True, check=True).stdout.strip()
         self.assertEqual(author, "Operator <operator@example.com>")
+        self.assertTrue((self.machine.etc / "rules" / "policy").is_dir())
 
 
 class HarnessTest(BootstrapCase):
