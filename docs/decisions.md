@@ -8,6 +8,8 @@ D100, recorded on 2026-11-25, replaces the bootstrap sentence in D96. D99 stays.
 
 D101, recorded on 2026-11-25, adds the operator sign-in walkthrough to bootstrap after the harness CLIs are installed. D100's install and apply sequence stay; sign-in comes before authorship and apply.
 
+D102, recorded on 2026-11-25, keeps a machine's project hostname zone in that machine's repository. The framework accepts a host under `project_zone` and does not name the zone.
+
 "Operator" is the person who gives the agents their instructions. "Machine" is a server that Steward runs on.
 
 ## A. Goal and scope
@@ -265,3 +267,11 @@ D101 narrows the gap left by D93's "the operator does every sign-in" after D96/D
 | # | Decision |
 |---|---|
 | D101 | After `steward bootstrap` installs the Claude Code, Codex, and Cursor CLIs, it walks the operator through signing in to each one, then continues with `agents.json`, commit-authorship, `steward apply --install`, and `steward doctor`. It detects a signed-in session with that vendor's status command when possible (`claude auth status`, `codex login status`, `cursor-agent status`). When a harness is not signed in, bootstrap prints that vendor's documented login (Claude Code: `claude auth login`; Codex: `codex login --device-auth` on a headless machine, or `codex login`; Cursor: `NO_OPEN_BROWSER=1 cursor-agent login`), raises `OperatorNeeded`, and exits so a re-run continues. It does not invent credentials, read credential files, or paste tokens into chat. After every harness is signed in there is no further manual step: bootstrap writes `agents.json`, installs commit-authorship, runs `steward apply --install`, and runs doctor. `agent-wiring` fails when a signed-in or otherwise installed harness is not wired. |
+
+## P. Project hostnames stay on the machine (operator, 2026-11-25)
+
+The operator decided that a machine may already have a wildcard zone pointed at it, and that each project is served at a short name under that zone. The zone is personal (D6), so the framework does not name it. The machine records the zone in `config/platform.json` and the rule that names it in `rules/policy/`.
+
+| # | Decision |
+|---|---|
+| D102 | When `config/platform.json` sets `project_zone`, `steward app create` accepts only a host that is one short name under that zone. It does not buy a domain and it does not call a DNS provider: the wildcard is already configured. The zone and the machine rule that names it live in the machine repository, which `steward apply` appends after capability policy. A machine with no `project_zone` is unchanged. |

@@ -285,7 +285,8 @@ def machine_preview(config: dict) -> None:
 
 def machine_run(config: dict) -> None:
     root = paths.machine_root()
-    for folder in ("config", "commands", "rules/checks", "rules/guards", "decisions", "todo", "notes", "capabilities"):
+    for folder in ("config", "commands", "rules/checks", "rules/guards", "rules/policy", "decisions", "todo", "notes",
+                   "capabilities"):
         (root / folder).mkdir(parents=True, exist_ok=True)
     machine = {"name": config["name"], "capabilities": []}
     (root / "machine.json").write_text(json.dumps(machine, indent=2) + "\n", encoding="utf-8")
