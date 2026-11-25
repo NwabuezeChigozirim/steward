@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+# @check    coolify-mcp
+# @summary  Coolify MCP, the token, and the agents.json entry are in place
+#
+# MCP is enabled, agents.json lists the HTTP entry, the one token file is indexed,
+# the API version matches the pin, and a near expiry is reported from Coolify or
+# from the expires date in the secrets index. Findings use the install steps.
+import sys
+
+from steward import coolify
+from steward import platform as pf
+from steward.checks import finding
+from steward.config import ConfigError
+
+try:
+    state = coolify.collect_state(pf.settings())
+except ConfigError as error:
+    finding("config/platform.json", str(error), "Fix the file")
+    sys.exit(1)
+admin_subjects = {"coolify", "coolify database", "coolify admin", "coolify 2FA", "coolify allowed IPs"}
+failed = False
+for item in coolify.doctor_findings(state):
+    if item["subject"] in admin_subjects:
+        continue
+    failed = True
+    finding(item["subject"], item["problem"], item["fix"])
+sys.exit(1 if failed else 0)

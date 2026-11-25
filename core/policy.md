@@ -20,6 +20,7 @@ then the project's AGENTS.md or CLAUDE.md, then your judgment. Lower levels may 
 - Inspect before changing. Do not stop, restart or reconfigure what you did not start, unless that is the task.
 - Prefer reversible changes. Back up before overwriting. Never delete data as a first fix.
 - Nothing is exposed unless declared. Every job has CPU and memory ceilings before it starts.
+- Project packages live in that app's container. The host only gets packages a capability requires or the operator explicitly allows as global tools.
 - Leave uncommitted changes you did not make alone. Stage only your own.
 - Never work around a guard or a tool's safety block. Its message names the right way; follow it or report it.
 

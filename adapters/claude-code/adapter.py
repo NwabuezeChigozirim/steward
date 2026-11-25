@@ -45,9 +45,8 @@ def readme(context: Context) -> str:
         "steward command and shows its output, including the error and the fix it names.\n\n"
         "## Data\n\n"
         "The plugin stores nothing and sends nothing off the machine. It only tells the agent to run "
-        "local steward commands. When the machine configures an MCP server, the plugin starts it "
-        f"through {context.steward_bin} mcp-run, which reads a secret at launch and does not write "
-        "the value into this plugin.\n"
+        "local steward commands. A local MCP server is started through steward mcp-run. An HTTP MCP "
+        "server is a URL plus a bearer variable name. The token value is never written into this plugin.\n"
     )
 
 
@@ -84,8 +83,15 @@ def render(context: Context) -> list[Artifact]:
                                   subagent["text"]))
     if context.mcp:
         artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/.mcp.json", None, dumps({"mcpServers": {
-            s.name: {"command": context.steward_bin, "args": ["mcp-run", s.name]} for s in context.mcp}})))
+            server.name: _mcp_entry(server, context) for server in context.mcp}})))
     return artifacts
+
+
+def _mcp_entry(server, context) -> dict:
+    if server.http:
+        variable = next(iter(server.secret_env))
+        return {"type": "http", "url": server.url, "headers": {"Authorization": f"Bearer ${{{variable}}}"}}
+    return {"command": context.steward_bin, "args": ["mcp-run", server.name]}
 
 
 def _frontmatter(text: str) -> str:

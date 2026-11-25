@@ -9,7 +9,7 @@ import os
 import re
 import sys
 
-from steward import decisions, events, guards, paths, review, secretsindex, todos
+from steward import agents, decisions, events, guards, paths, review, secretsindex, todos
 from steward.hookio import AGENTS, EVENTS, context_output, parse
 from steward.shell import approved
 
@@ -110,9 +110,13 @@ def session_start(agent: str, event, dry_run: bool) -> int:
         if env_file:
             with open(env_file, "a", encoding="utf-8") as handle:
                 handle.write(f"export STEWARD_AGENT={agent}\n")
+                handle.writelines(agents.claude_bearer_exports())
     summary = todo_summary(event.cwd)
     if agent == "cursor":
-        output = {"env": {"STEWARD_AGENT": agent}}
+        env = {"STEWARD_AGENT": agent}
+        if not dry_run:
+            env.update(agents.bearer_values())
+        output = {"env": env}
         if summary:
             output["additional_context"] = summary
         print(json.dumps(output))

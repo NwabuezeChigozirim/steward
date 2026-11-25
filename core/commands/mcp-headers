@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+# @command  mcp-headers
+# @summary  Print bearer headers for one HTTP MCP server
+# @writes   no
+# @risk     medium
+#
+# Usage: steward mcp-headers <server-name>
+#
+# Codex's HTTP MCP helper runs this. Stdout is one JSON object of headers for
+# that process, read from the secrets-home file named in agents.json. The token
+# is not written into a harness file. An agent must not run this to display the
+# token; a guard blocks that. A local command server is refused.
+import json
+import sys
+
+from steward import EXIT_FAILED, EXIT_USAGE, agents, paths
+from steward.config import ConfigError
+
+
+def main(args: list[str]) -> int:
+    if len(args) != 1:
+        print("steward mcp-headers: usage: steward mcp-headers <server-name>", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        servers = {server.name: server for server in agents.load().mcp}
+    except ConfigError as error:
+        print(f"steward mcp-headers: {error}", file=sys.stderr)
+        return EXIT_FAILED
+    server = servers.get(args[0])
+    if server is None:
+        print(f"steward mcp-headers: no MCP server '{args[0]}' in agents.json", file=sys.stderr)
+        return EXIT_USAGE
+    if not server.http:
+        print(f"steward mcp-headers: '{server.name}' is a local command, not an HTTP server", file=sys.stderr)
+        return EXIT_USAGE
+    variable, filename = next(iter(server.secret_env.items()))
+    path = paths.secrets_root() / filename
+    try:
+        token = path.read_text(encoding="utf-8").strip()
+    except OSError as error:
+        print(f"steward mcp-headers: cannot read secret file {path} for {variable}: {error.strerror}", file=sys.stderr)
+        return EXIT_FAILED
+    if not token:
+        print(f"steward mcp-headers: secret file {path} is empty", file=sys.stderr)
+        return EXIT_FAILED
+    print(json.dumps({"Authorization": f"Bearer {token}"}))
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))

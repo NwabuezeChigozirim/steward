@@ -76,7 +76,7 @@ docs/
 | `mistake` | Adds one redacted mistake by hand |
 | `review` | The daily mistake-loop review (D20–D23, D30–D31) |
 | `hook` | Dry-runs a guard decision. Harness hooks call `steward-hook`, because exit 2 there means "block" and exit 2 from the CLI means usage |
-| `mcp-run` | Starts one MCP server. It reads secret values at launch and writes none into a harness file |
+| `mcp-run` | Starts one local MCP server. It reads secret values at launch and writes none into a harness file. HTTP servers are not started here |
 | `new command` | Writes a command from the template |
 | `capability` | `list`, `enable`, `disable`, `new`, `check` |
 | `secret` | `list`, `where`, `add`, `exposed`, `rotated`, `retire`. Values are never printed |
@@ -204,7 +204,7 @@ There is no state file. `steward status` prints the live facts (principle 6).
 
 `agents.json` is strict when it exists. Its keys are `agents`, `skills`, `review_agent`, and `mcp`. `review_agent` is one of the listed harnesses. When the file is missing, D99 wires only the harnesses that are installed: Claude Code when `~/.claude` exists, Codex when `~/.codex` exists, and Cursor when `~/.cursor` exists or `cursor-agent` or `cursor` is on `PATH`. The review agent is Claude Code when that harness is among them, otherwise the first one that is installed.
 
-`secret_env` on an MCP server maps an environment variable to a file name in the secrets home. `mcp-run` reads it at launch.
+`secret_env` on an MCP server maps an environment variable to a file name in the secrets home. A local server has `command` (an absolute path) and optional `args`; `mcp-run` reads `secret_env` at launch. An HTTP server has `url` instead of `command`, and exactly one `secret_env` entry for the bearer. The url is `https://<host>/mcp`, or `http://` on loopback. Adapters write the url and the variable name into each harness. They do not write the token.
 
 ## 6. The canonical model
 
@@ -218,7 +218,7 @@ The model has six parts:
 | Hooks | Six events: `session-start`, `prompt`, `before-tool`, `after-tool`, `tool-failed`, `session-end`. Each is a command, `steward-hook --agent <harness> <event>`, and a timeout. A harness with no matching event omits it, and `agent-wiring` reports the gap |
 | Skills | `skills/<name>/SKILL.md` with `name` and `description` only |
 | Commands | A name, a summary, the `steward` command to run, and an argument hint. The core list is `/todo`, `/doctor`, and `/status`. A capability does not add a slash command; its work is a `steward` command |
-| MCP | One entry per server in `agents.json`, started only through `steward mcp-run` |
+| MCP | One entry per server in `agents.json`. A local command is started through `steward mcp-run`. An HTTP entry is a url plus `secret_env` for the bearer, generated into each harness with no token value in the plugin |
 | Plugin identity | Name `steward`, the framework version, a description, and author name Steward |
 
 The enforcement layer is the policy and the hooks, installed where the harness cannot turn them off by disabling a plugin (D36). The experience layer is the native plugin: skills, commands, and MCP.
@@ -233,7 +233,7 @@ The generated Claude Code plugin carries a README of at least 40 words and `"lic
 | Hooks | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SessionEnd` in `/etc/claude-code/managed-settings.d/50-steward.json` | The same events except the failure event, in `/etc/codex/requirements.toml`, with `[features] hooks = true` | `sessionStart`, `beforeSubmitPrompt`, `preToolUse`, `postToolUse`, `postToolUseFailure`, `sessionEnd` in `/etc/cursor/hooks.json`, version 1 |
 | Skills | `skills/<name>/SKILL.md` in the plugin | `skills/<name>/SKILL.md` in the plugin | `skills/<name>/SKILL.md` in the plugin |
 | Commands | `commands/<name>.md` | Rendered as skills. The packaging docs describe skills, not slash commands | `commands/<name>.md` |
-| MCP | `.mcp.json`, command `steward mcp-run` | `mcp.json`, stdio, command `steward mcp-run` | `mcp.json`, command `steward mcp-run` |
+| MCP | `.mcp.json`. Local: command `steward mcp-run`. HTTP: `type` `http`, `url`, header `Bearer ${VAR}` | `mcp.json`. Local: `type` `stdio` and `steward mcp-run`. HTTP: `type` `streamable-http`, `url`, `http_headers_helper` `steward mcp-headers` | `mcp.json`. Local: command `steward mcp-run`. HTTP: `url`, header `Bearer ${env:VAR}` |
 | Manifest | `.claude-plugin/plugin.json` in a local marketplace | Root `plugin.json` with the Agent Plugins schema, plus `.agents/plugins/marketplace.json` | `.cursor-plugin/plugin.json` |
 | Installed at | Marketplace registered in `~/.claude/settings.json` as `steward@steward-local` | A copy under `~/.codex/plugins/cache/steward-local/steward` | A copy under `~/.cursor/plugins/local/steward` |
 

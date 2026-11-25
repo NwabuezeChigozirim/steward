@@ -214,7 +214,8 @@ class GuardUnitTest(unittest.TestCase):
 
     def test_secret_output(self):
         for blocked in ("docker inspect web", "sudo docker inspect web", "printenv", "env", "cat /root/.codex/auth.json",
-                        "grep TOKEN app/.env", "docker exec web env", "docker compose config | less"):
+                        "grep TOKEN app/.env", "docker exec web env", "docker compose config | less",
+                        "steward mcp-headers coolify"):
             self.assertTrue(self.decide("secret-output", blocked), blocked)
         for allowed in ("docker inspect --format '{{.State.Status}}' web", "env FOO=1 make", "printenv HOME",
                         "cat .env.example", "ls ~/.ssh", "docker compose config --no-interpolate"):

@@ -43,8 +43,8 @@ def readme() -> str:
         "steward apply copies this directory into the local plugin folder. Reload Cursor after the copy.\n\n"
         "## Components\n\n"
         "Skills live in skills. Commands live in commands. Each command tells the agent to run one "
-        "steward command and show the output. When the machine configures an MCP server, mcp.json "
-        "starts it through steward mcp-run, so a secret value is never written into this plugin.\n\n"
+        "steward command and show the output. A local MCP server is started through steward mcp-run. "
+        "An HTTP server is a URL and a bearer variable. The token value is never written into this plugin.\n\n"
         "## Data\n\n"
         "The plugin sends nothing off the machine. It only instructs the agent to run local commands.\n"
     )
@@ -78,8 +78,15 @@ def render(context: Context) -> list[Artifact]:
                                   subagent["text"]))
     if context.mcp:
         artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/mcp.json", None, dumps({"mcpServers": {
-            s.name: {"command": context.steward_bin, "args": ["mcp-run", s.name]} for s in context.mcp}})))
+            server.name: _mcp_entry(server, context) for server in context.mcp}})))
     return artifacts
+
+
+def _mcp_entry(server, context) -> dict:
+    if server.http:
+        variable = next(iter(server.secret_env))
+        return {"url": server.url, "headers": {"Authorization": f"Bearer ${{env:{variable}}}"}}
+    return {"command": context.steward_bin, "args": ["mcp-run", server.name]}
 
 
 def validate(root: Path) -> list[tuple[str, str, str]]:

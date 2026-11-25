@@ -7,7 +7,7 @@
 # Usage: steward capability list [--json]
 #        steward capability check [<name>]
 #        steward capability new <name> [--machine]
-#        steward capability enable <name> [--dry-run]
+#        steward capability enable <name> [--pin VERSION] [--dry-run]
 #        steward capability disable <name> [--dry-run]
 #
 # check reports a folder that breaks the capability contract, and a name that
@@ -145,7 +145,7 @@ def create(name: str, machine_local: bool) -> int:
     return 0
 
 
-def change(action: str, name: str, config: dict, dry_run: bool) -> int:
+def change(action: str, name: str, config: dict, dry_run: bool, pin: str | None = None) -> int:
     if name in conflicts():
         return fail(f"'{name}' exists in both the catalog and the machine repository", EXIT_FAILED)
     if name not in machine.all_capabilities():
@@ -170,7 +170,8 @@ def change(action: str, name: str, config: dict, dry_run: bool) -> int:
                 if other_info.get("slot") == slot:
                     return fail(f"{name} fills the {slot} slot, which {other} already fills", EXIT_REFUSED)
     script = machine.capability_root(name) / ("install" if action == "enable" else "uninstall")
-    result = subprocess.run([str(script), *(["--dry-run"] if dry_run else [])])
+    extra = ["--pin", pin] if pin else []
+    result = subprocess.run([str(script), *(["--dry-run"] if dry_run else []), *extra])
     if result.returncode != 0 or dry_run:
         return result.returncode
     names = set(config["capabilities"])
@@ -181,7 +182,19 @@ def change(action: str, name: str, config: dict, dry_run: bool) -> int:
     return 0
 
 
+def _take_pin(args: list[str]) -> tuple[list[str] | None, str | None]:
+    if "--pin" not in args:
+        return args, None
+    index = args.index("--pin")
+    if index + 1 >= len(args) or args[index + 1].startswith("-"):
+        return None, None
+    return args[:index] + args[index + 2:], args[index + 1]
+
+
 def main(args: list[str]) -> int:
+    args, pin = _take_pin(list(args))
+    if args is None:
+        return fail("usage: steward capability enable <name> --pin VERSION", EXIT_USAGE)
     dry_run = "--dry-run" in args
     as_json = "--json" in args
     machine_local = "--machine" in args
@@ -196,6 +209,8 @@ def main(args: list[str]) -> int:
         return fail("usage: steward capability check [<name>]", EXIT_USAGE)
     if action in ("new", "enable", "disable") and len(words) != 2:
         return fail(f"usage: steward capability {action} <name>", EXIT_USAGE)
+    if pin and action != "enable":
+        return fail("--pin is only for enable", EXIT_USAGE)
     if action == "new" and (dry_run or as_json):
         return fail("new does not take --dry-run or --json", EXIT_USAGE)
     if action == "check":
@@ -210,7 +225,7 @@ def main(args: list[str]) -> int:
         config = {"capabilities": []}
     if action == "list":
         return list_capabilities(config, as_json)
-    return change(action, words[1], config, dry_run)
+    return change(action, words[1], config, dry_run, pin)
 
 
 sys.exit(main(sys.argv[1:]))
