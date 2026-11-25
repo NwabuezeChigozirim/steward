@@ -4,6 +4,8 @@ The operator approved D1–D95. D33–D35 settle the design's open questions and
 
 The operator approved D96–D99 on 2026-11-25. They narrow D4 and D93. D92, D94, and D95 stay as approved. `design.md` is the target those decisions produce.
 
+D100, recorded on 2026-11-25, replaces the bootstrap sentence in D96. D99 stays.
+
 "Operator" is the person who gives the agents their instructions. "Machine" is a server that Steward runs on.
 
 ## A. Goal and scope
@@ -235,7 +237,7 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 
 D96 replaces the sentence in D4 that the core requires a workload platform, a web entry point, and a login gate. The core is the machinery every machine runs. A platform is a capability a machine enables. Slots stay, and a machine still enables at most one capability per slot, so a different platform still plugs in without a fork.
 
-D96 also replaces the bootstrap sequence in D93. `steward bootstrap` installs Steward and wires the harnesses that are on the machine. Base packages, SSH hardening, Docker, Tailscale, Coolify, and Authentik stay specified as the capabilities that own them, and they run when that capability is enabled. D92, D94, and D95 are unchanged: the first machine is still rebuilt from Git and its secrets, agents still run as root, and that machine still uses Coolify, Traefik, and Authentik by enabling those capabilities.
+D96 also replaces the bootstrap sequence in D93. `steward bootstrap` installs Steward and wires the harnesses that are on the machine. Base packages, SSH hardening, Docker, Tailscale, Coolify, and Authentik stay specified as the capabilities that own them, and they run when that capability is enabled. D92, D94, and D95 are unchanged: the first machine is still rebuilt from Git and its secrets, agents still run as root, and that machine still uses Coolify, Traefik, and Authentik by enabling those capabilities. D100 replaces the bootstrap sentence in this paragraph.
 
 | # | Decision |
 |---|---|
@@ -243,3 +245,13 @@ D96 also replaces the bootstrap sequence in D93. `steward bootstrap` installs St
 | D97 | General capabilities live in the framework at `catalog/<name>`. Machine-specific capabilities live in the machine repository at `capabilities/<name>`. `steward capability enable` records the name and does not copy the folder. The loader, guard discovery, check discovery, command discovery, and the generator read both places. A name in both places is an error. |
 | D98 | The framework is MIT. The generated Claude Code plugin sets `"license": "MIT"` and includes a README of at least 40 words. |
 | D99 | When `agents.json` is absent, `steward apply` wires only harnesses it can see: Claude Code when `~/.claude` exists, Codex when `~/.codex` exists, Cursor when `~/.cursor` exists or `cursor-agent` or `cursor` is on `PATH`. It does not wire all three. `agent-wiring` fails when a harness is installed and not wired. |
+
+## N. Bootstrap installs the core and the harnesses (operator, 2026-11-25)
+
+D100 replaces the sentence in D96 that `steward bootstrap` only installs Steward and wires the harnesses already on the machine. The rest of D96 stays: base packages, SSH hardening, Docker, Tailscale, Coolify, Authentik, and Traefik remain capabilities. D99 stays: when `agents.json` is absent, `steward apply` still wires only the harnesses it can see.
+
+The repository has no pinned, checksummed install for Claude Code, Codex, or Cursor. Pins that once lived in bootstrap left with D96, and inventing a new pin would freeze a version the vendor did not ask Steward to freeze. D81 already says those CLIs keep their own updates. Bootstrap runs each vendor's documented installer, passes that vendor's documented switch for a root or non-interactive run, and records the version the CLI reports. It does not pass a version.
+
+| # | Decision |
+|---|---|
+| D100 | `steward bootstrap` installs the core. It installs Claude Code, Codex, and Cursor when their CLIs are not already present, using the vendor installers (`https://claude.ai/install.sh` with bash, `https://chatgpt.com/codex/install.sh` with sh, `https://cursor.com/install` with bash) and no Steward-chosen version. It writes `agents.json` for those three harnesses, installs the commit-authorship Git hooks, and runs `steward apply --install`. Running bootstrap is the operator's approval for that install, so there is no second prompt. `steward doctor`'s exit code is the result, and bootstrap does not report success when doctor fails. When a harness CLI is missing, bootstrap does not write an `agents.json` the loader rejects. Base packages, SSH hardening, Docker, Tailscale, Coolify, Authentik, and Traefik are not installed. |

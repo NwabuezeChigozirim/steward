@@ -239,7 +239,7 @@ The generated Claude Code plugin carries a README of at least 40 words and `"lic
 
 `apply` copies the Cursor plugin into that local directory. Cursor skips a symlink there whose target sits outside the directory.
 
-`apply` writes only paths it owns. It backs up what it replaces. `--check` reports drift and exits 1 when something differs or validation fails. `--dry-run` reports the same and exits 1 only when validation fails. `--keep <dir>` keeps the rendered tree. `--install` writes, and it requires the operator's approval.
+`apply` writes only paths it owns. It backs up what it replaces. `--check` reports drift and exits 1 when something differs or validation fails. `--dry-run` reports the same and exits 1 only when validation fails. `--keep <dir>` keeps the rendered tree. `--install` writes, and it requires the operator's approval. `steward bootstrap` supplies that approval when it runs `steward apply --install`, because running bootstrap is the approval (D100).
 
 ### What was verified for this map
 
@@ -260,17 +260,17 @@ Carried from the current adapters and from `docs/agent-hooks.md` (verified 2026-
 
 ## 7. Install
 
-`steward bootstrap` is the one fresh-machine command. It is safe to run again.
+`steward bootstrap` is the one fresh-machine command. It is safe to run again. D100 replaces the part of D96 that stopped after wiring harnesses already on the machine. D99 is unchanged: when `agents.json` is absent, `steward apply` still wires only the harnesses it can see.
 
 1. Require Python 3.11 or later. The framework tree is already on the machine, at `/opt/steward` or at `STEWARD_HOME`.
-2. Create `/etc/steward` when it is missing: `machine.json`, `config/`, `commands/`, `rules/checks/`, `rules/guards/`, `decisions/`, `todo/`, `notes/`, `capabilities/`, and an empty `secrets.json`.
-3. Write `agents.json` for the harnesses D99 detects. The operator's Git name and email go in `config/identity.json` in the machine repository, which is where commit-authorship already reads them. Bootstrap refuses to invent them.
-4. Create `/var/lib/steward` and the secrets home at mode 0700.
+2. Create `/etc/steward` when it is missing: `machine.json`, `config/`, `commands/`, `rules/checks/`, `rules/guards/`, `decisions/`, `todo/`, `notes/`, `capabilities/`, and an empty `secrets.json`. Create `/var/lib/steward` and the secrets home at mode 0700. The operator's Git name and email go in `config/identity.json`, which is where commit-authorship reads them. Bootstrap refuses to invent them.
+3. Install Claude Code, Codex, and Cursor when their CLIs are not already present. The installers are the vendors' documented scripts, with no Steward-chosen version: `https://claude.ai/install.sh`, `https://chatgpt.com/codex/install.sh`, and `https://cursor.com/install`. Bootstrap records the version each CLI reports.
+4. Write `agents.json` for those three harnesses. The review agent is Claude Code. If a CLI is still missing, bootstrap writes no `agents.json` and stops, so the loader is not left a file it rejects.
 5. Install the commit-authorship Git hooks from the identity in the machine repository.
-6. Run `steward apply --install` for the harnesses in `agents.json`.
-7. Run `steward doctor` and print the result. A core check that cannot run yet exits 3, which means skipped, and does not fail the install.
+6. Run `steward apply --install` for the harnesses in `agents.json`. That writes the policy, the hook engine, the guards, and the three harness plugins. Running bootstrap is the operator's approval for this install. Bootstrap passes it through and does not ask again.
+7. Run `steward doctor` and print the result. Doctor's exit code is bootstrap's result. Exit 0 finishes the install. Any other exit stops bootstrap, and bootstrap does not say that doctor passed. A check that cannot run yet exits 3, which doctor treats as skipped, and skips alone do not fail doctor.
 
-Bootstrap stops there. Base packages, SSH hardening, Docker, Tailscale, and the platform capabilities run when the operator enables the capability that owns them. That is the narrowing of D93 inside D96. D92, D94, and D95 stay. On the first machine, D94 still means enabling Coolify, Traefik, and Authentik after bootstrap, by name.
+Bootstrap stops there. Base packages, SSH hardening, Docker, Tailscale, Coolify, Authentik, and Traefik run when the operator enables the capability that owns them. That is the narrowing of D93 inside D96, which D100 keeps. D92, D94, and D95 stay. On the first machine, D94 still means enabling Coolify, Traefik, and Authentik after bootstrap, by name.
 
 `steward apply` is how an existing machine is brought back in line. It renders the canonical model, validates it, and with `--install` writes the enforcement layer and the plugins.
 
@@ -307,4 +307,4 @@ The operator answered the four questions. The decisions are D96–D99.
 1. The built-in list in section 3 and the classification in section 8 are confirmed. `resource-limits` stays in the catalog. The full secrets index stays in the core. Nothing is dropped.
 2. Capabilities live in the framework catalog and in the machine repository, as section 4 says.
 3. The license is MIT.
-4. A machine with no `agents.json` wires only the harnesses D99 detects. It does not wire all three.
+4. A machine with no `agents.json` wires only the harnesses D99 detects. It does not wire all three. That is `steward apply` when the file is absent. Bootstrap follows D100: it installs the three CLIs and writes `agents.json` for them.
