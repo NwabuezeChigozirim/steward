@@ -1,20 +1,18 @@
 #!/usr/bin/env python3
 # @command  bootstrap
-# @summary  Turn a fresh Ubuntu server into a Steward machine, step by step
+# @summary  Install Steward and wire the harnesses already on this machine
 # @writes   yes
-# @risk     critical
+# @risk     high
 #
-# Usage: steward bootstrap start --name NAME --domain DOMAIN --operator-name "<Git name>"
-#                                --operator-email EMAIL --github-owner ACCOUNT
-#                                [--gate-host HOST] [--coolify-host HOST] [--operator-user NAME]
+# Usage: steward bootstrap start --name NAME --operator-name "<Git name>" --operator-email EMAIL
 #        steward bootstrap            (continue where it stopped)
 #        steward bootstrap status
 #
-# Only for a freshly installed machine (D93). Each step checks whether it is
-# already done, so running it again continues where it stopped. Steps that
-# only the operator can do (SSH key, Tailscale and agent sign-ins) stop the run
-# and say exactly what to do. Generated passwords go to the secrets home and are
-# never printed. The run ends when steward doctor passes.
+# Creates the machine repository, the operator identity, and the secrets index,
+# then writes agents.json for the harnesses that are installed (D99). It does
+# not install packages, Docker, Tailscale, or a hosting platform. Running it
+# again continues at the first step that is not done. The doctor result is
+# printed and recorded.
 import argparse
 import os
 import sys
@@ -34,10 +32,8 @@ def parser() -> Parser:
     top = Parser(prog="steward bootstrap", add_help=False)
     actions = top.add_subparsers(dest="action", parser_class=Parser)
     start = actions.add_parser("start", add_help=False)
-    for option in ("--name", "--domain", "--operator-name", "--operator-email", "--github-owner"):
+    for option in ("--name", "--operator-name", "--operator-email"):
         start.add_argument(option, required=True)
-    for option in ("--gate-host", "--coolify-host", "--operator-user"):
-        start.add_argument(option)
     actions.add_parser("status", add_help=False)
     return top
 

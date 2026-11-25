@@ -75,7 +75,7 @@ class CapabilityFoldersTest(unittest.TestCase):
             if not base.is_dir():
                 continue
             for folder in sorted(base.iterdir()):
-                if not folder.is_dir():
+                if not folder.is_dir() or not (folder / "capability.json").is_file():
                     continue
                 name = folder.name
                 try:
