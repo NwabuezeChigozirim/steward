@@ -2,6 +2,7 @@
 
 import json
 import re
+import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -75,11 +76,26 @@ def _mcp(path: Path, value) -> list[McpServer]:
     return servers
 
 
+def detected(home: Path | None = None) -> list[str]:
+    """Harnesses installed on this machine (D99). Order is Claude Code, Codex, Cursor."""
+    home = paths.admin_home() if home is None else home
+    found = []
+    if (home / ".claude").exists():
+        found.append("claude-code")
+    if (home / ".codex").exists():
+        found.append("codex")
+    if (home / ".cursor").exists() or shutil.which("cursor-agent") or shutil.which("cursor"):
+        found.append("cursor")
+    return found
+
+
 def load() -> AgentsConfig:
     path = paths.machine_root() / "agents.json"
     skills = core_skills()
     if not path.exists():
-        return AgentsConfig(list(KNOWN_AGENTS), skills, "claude-code", [], "built-in default (no agents.json)")
+        chosen = detected()
+        review = "claude-code" if "claude-code" in chosen else (chosen[0] if chosen else "")
+        return AgentsConfig(chosen, skills, review, [], "detected harnesses (no agents.json)")
     data = read_object(path, {"agents", "skills", "review_agent", "mcp"})
     missing = sorted({"agents", "skills", "review_agent", "mcp"} - set(data))
     if missing:

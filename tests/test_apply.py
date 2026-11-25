@@ -4,6 +4,7 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import ROOT, Machine
 
@@ -39,11 +40,30 @@ class AgentsConfigTest(EnvironmentCase):
                     "host-api": {"command": "/usr/local/bin/x", "args": ["--stdio"],
                                  "secret_env": {"API_TOKEN": "host-api.token"}}}}
 
-    def test_default_without_file(self):
-        config = agents.load()
-        self.assertEqual(config.agents, ["claude-code", "codex", "cursor"])
-        self.assertEqual(config.skills, ["operator-decisions", "steward", "todo"])
-        self.assertIn("built-in default", config.source)
+    def test_default_without_file_wires_only_what_is_installed(self):
+        with mock.patch("steward.agents.shutil.which", return_value=None):
+            self.assertEqual(agents.detected(), [])
+            config = agents.load()
+        self.assertEqual(config.agents, [])
+        self.assertEqual(config.review_agent, "")
+        self.assertIn("no agents.json", config.source)
+        (self.machine.home / ".codex").mkdir()
+        with mock.patch("steward.agents.shutil.which",
+                        side_effect=lambda name: "/usr/bin/cursor" if name == "cursor" else None):
+            self.assertEqual(agents.detected(), ["codex", "cursor"])
+            self.assertEqual(agents.load().review_agent, "codex")
+        (self.machine.home / ".claude").mkdir()
+        with mock.patch("steward.agents.shutil.which", return_value=None):
+            self.assertEqual(agents.load().review_agent, "claude-code")
+            self.assertEqual(agents.load().agents, ["claude-code", "codex"])
+
+    def test_installed_harness_that_is_not_wired_fails(self):
+        (self.machine.home / ".claude").mkdir()
+        self.agents_json({"agents": ["codex"], "skills": ["steward", "todo"], "review_agent": "codex", "mcp": {}})
+        result = self.machine.run("doctor", "agent-wiring")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("claude-code", result.stdout)
+        self.assertIn("not wired", result.stdout)
 
     def test_valid_file(self):
         self.agents_json(self.GOOD)
@@ -73,6 +93,12 @@ class AgentsConfigTest(EnvironmentCase):
 
 
 class RenderTest(EnvironmentCase):
+    def setUp(self):
+        super().setUp()
+        self.agents_json({"agents": ["claude-code", "codex", "cursor"],
+                          "skills": ["operator-decisions", "steward", "todo"],
+                          "review_agent": "claude-code", "mcp": {}})
+
     def render(self):
         return render.render_all(agents.load())
 
@@ -119,8 +145,19 @@ class RenderTest(EnvironmentCase):
         for command in ("todo", "doctor", "status"):
             self.assertIn(f"plugins/claude-code/steward/commands/{command}.md", staged)
             self.assertIn(f"plugins/cursor/steward/commands/{command}.md", staged)
-        codex_skills = sorted(s.split("/")[4] for s in staged if s.startswith("plugins/codex/steward/skills/"))
+        codex_skills = sorted(s.split("/")[4] for s in staged if s.startswith("plugins/codex/steward/skills/")
+                              and s.endswith("/SKILL.md"))
         self.assertEqual(codex_skills, ["doctor", "operator-decisions", "status", "steward", "todo"])
+        by_path = {a.staged: a.content for a in artifacts}
+        self.assertIn("name: todo", by_path["plugins/claude-code/steward/commands/todo.md"])
+        self.assertIn("name: todo", by_path["plugins/cursor/steward/commands/todo.md"])
+        self.assertGreaterEqual(len(by_path["plugins/claude-code/steward/README.md"].split()), 40)
+        self.assertGreaterEqual(len(by_path["plugins/cursor/steward/README.md"].split()), 40)
+        overlay = json.loads(by_path["plugins/codex/steward/.codex-plugin/plugin.json"])
+        self.assertEqual(overlay["name"], "steward")
+        self.assertEqual(overlay["skills"], "./skills/")
+        self.assertEqual(overlay["license"], "MIT")
+        self.assertLessEqual(len(overlay["interface"]["defaultPrompt"]), 3)
 
     def test_mcp_uses_launcher_and_never_secret_values(self):
         self.agents_json({**AgentsConfigTest.GOOD, "agents": ["claude-code", "codex", "cursor"]})
@@ -159,6 +196,10 @@ class RenderTest(EnvironmentCase):
 class ApplyCommandTest(unittest.TestCase):
     def setUp(self):
         self.machine = Machine()
+        (self.machine.etc / "agents.json").write_text(json.dumps({
+            "agents": ["claude-code", "codex", "cursor"],
+            "skills": ["operator-decisions", "steward", "todo"],
+            "review_agent": "claude-code", "mcp": {}}))
 
     def tearDown(self):
         self.machine.close()

@@ -8,8 +8,7 @@ from pathlib import Path
 
 from helpers import ROOT, Machine
 
-from steward import paths
-from steward import contract
+from steward import agents, contract, paths, render
 
 
 class ContractTest(unittest.TestCase):
@@ -70,6 +69,31 @@ class ContractTest(unittest.TestCase):
         os.environ["STEWARD_HOME"] = str(ROOT)
         self.assertEqual(paths.capability_root("health"), source)
         self.assertIn("health", [name for name, _path in paths.enabled_capability_dirs()])
+
+    def test_new_capability_is_rendered_for_every_harness(self):
+        os.environ["STEWARD_HOME"] = str(ROOT)
+        (self.machine.etc / "machine.json").write_text(json.dumps({"name": "t", "capabilities": []}))
+        (self.machine.etc / "agents.json").write_text(json.dumps({
+            "agents": ["claude-code", "codex", "cursor"],
+            "skills": ["operator-decisions", "steward", "todo"],
+            "review_agent": "claude-code", "mcp": {}}))
+        created = self.machine.run("capability", "new", "sample-widget", "--machine",
+                                   extra_env={"STEWARD_HOME": str(ROOT)})
+        self.assertEqual(created.returncode, 0, created.stderr)
+        enabled = self.machine.run("capability", "enable", "sample-widget", extra_env={"STEWARD_HOME": str(ROOT)})
+        self.assertEqual(enabled.returncode, 0, enabled.stderr)
+        _context, artifacts = render.render_all(agents.load())
+        staged = {item.staged: item.content for item in artifacts}
+        for harness in ("claude-code", "codex", "cursor"):
+            base = f"plugins/{harness}/steward"
+            self.assertIn(f"{base}/skills/sample-widget/SKILL.md", staged)
+            self.assertIn(f"{base}/agents/sample-widget.md", staged)
+        self.assertIn("plugins/claude-code/steward/commands/sample-widget.md", staged)
+        self.assertIn("plugins/cursor/steward/commands/sample-widget.md", staged)
+        self.assertIn("plugins/codex/steward/skills/sample-widget-command/SKILL.md", staged)
+        manifest = json.loads(staged["plugins/claude-code/steward/.claude-plugin/plugin.json"])
+        self.assertEqual(manifest["license"], "MIT")
+        self.assertGreaterEqual(len(staged["plugins/claude-code/steward/README.md"].split()), 40)
 
 
 if __name__ == "__main__":
