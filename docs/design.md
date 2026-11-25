@@ -1,6 +1,6 @@
 # Steward design
 
-Status: proposed revision, 2026-11-25. It is not in force. D1–D95 stay as approved. D96–D99 are pending in `decisions.md`. This document describes the target those proposals would produce. The 14 governing principles in `overview.md` are unchanged. `command-standard.md` still governs every command and check.
+Status: approved by the operator on 2026-11-25, including D96–D99. D1–D95 stay in force except where D96 narrows D4 and D93. The 14 governing principles in `overview.md` are unchanged. `command-standard.md` still governs every command and check.
 
 The revision is a lean core that is native to Claude Code, Codex, and Cursor. The core is what every Steward machine runs. A capability is optional, and a machine turns it on by name.
 
@@ -35,7 +35,7 @@ The tools, backups, and workspace homes are reserved by D24. The core creates th
 
 ## 3. The core
 
-This is D96. It is pending.
+This is D96.
 
 The core is small because anything mechanical that only some machines need is a capability. The core still has to enforce the principles that are true on every machine: the operator decides (10), nothing is exposed unless declared (11), one source for every agent (13), and a human is accountable for commits and secrets (14).
 
@@ -165,7 +165,7 @@ A capability is one folder (D25).
 
 ### Where a capability lives
 
-This is D97. It is pending. The proposed split:
+This is D97. The split:
 
 | Kind | Where | Why |
 |---|---|---|
@@ -202,7 +202,7 @@ There is no state file. `steward status` prints the live facts (principle 6).
 
 `machine.json` requires `name` and `capabilities`. `role` becomes optional under D96. A role is a named list of catalog capabilities the machine may keep. It is a label and a preset, not a second way to enable capabilities. Bootstrap does not apply a role. D5 leaves room for roles and does not require one.
 
-`agents.json` is strict. Its keys are `agents`, `skills`, `review_agent`, and `mcp`. `review_agent` is one of the listed harnesses. The default when the file is missing is D34's Claude Code for the review, and the harness list is D99, which is pending. The code today lists all three harnesses.
+`agents.json` is strict when it exists. Its keys are `agents`, `skills`, `review_agent`, and `mcp`. `review_agent` is one of the listed harnesses. When the file is missing, D99 wires only the harnesses that are installed: Claude Code when `~/.claude` exists, Codex when `~/.codex` exists, and Cursor when `~/.cursor` exists or `cursor-agent` or `cursor` is on `PATH`. The review agent is Claude Code when that harness is among them, otherwise the first one that is installed.
 
 `secret_env` on an MCP server maps an environment variable to a file name in the secrets home. `mcp-run` reads it at launch.
 
@@ -223,7 +223,7 @@ The model has six parts:
 
 The enforcement layer is the policy and the hooks, installed where the harness cannot turn them off by disabling a plugin (D36). The experience layer is the native plugin: skills, commands, and MCP.
 
-The generated Claude Code plugin also carries a README of at least 40 words and a license. Which license is D98, and it is pending. The repository has no license today.
+The generated Claude Code plugin carries a README of at least 40 words and `"license": "MIT"` (D98). The framework `LICENSE` is the MIT license.
 
 ### Per-harness map
 
@@ -264,7 +264,7 @@ Carried from the current adapters and from `docs/agent-hooks.md` (verified 2026-
 
 1. Require Python 3.11 or later. The framework tree is already on the machine, at `/opt/steward` or at `STEWARD_HOME`.
 2. Create `/etc/steward` when it is missing: `machine.json`, `config/`, `commands/`, `rules/checks/`, `rules/guards/`, `decisions/`, `todo/`, `notes/`, `capabilities/`, and an empty `secrets.json`.
-3. Write `agents.json` for the harnesses D99 selects. The operator's Git name and email go in `config/identity.json` in the machine repository, which is where commit-authorship already reads them. Bootstrap refuses to invent them.
+3. Write `agents.json` for the harnesses D99 detects. The operator's Git name and email go in `config/identity.json` in the machine repository, which is where commit-authorship already reads them. Bootstrap refuses to invent them.
 4. Create `/var/lib/steward` and the secrets home at mode 0700.
 5. Install the commit-authorship Git hooks from the identity in the machine repository.
 6. Run `steward apply --install` for the harnesses in `agents.json`.
@@ -298,82 +298,13 @@ Nothing moves in this revision. After the operator answers section 9, each capab
 | `traefik` | Move to the optional catalog | It fills the ingress slot |
 | `workspaces` | Move to the optional catalog | The project account and the registry (D66–D68) are a machine choice. Project to-dos already travel inside the project |
 
-No capability is proposed for drop. A drop would set aside an approved decision. Say so explicitly if that is what you want.
+Nothing is dropped. A drop would set aside an approved decision, and the operator did not drop any.
 
-## 9. Questions for the operator
+## 9. Answers recorded on 2026-11-25
 
-These are the open questions. A recommended option is first. Each option states its pros, its cons, and how easy it is to undo. An answer that does not match an option will be asked again. Another answer is always possible.
+The operator answered the four questions. The decisions are D96–D99.
 
-### 1. Confirm the built-in list
-
-Confirm the core in section 3 and the classification in section 8 before anything moves.
-
-1. **Confirm this list. (Recommended.)** It keeps the machinery every principle needs, and leaves machine products optional.
-   - PRO: Steward can be installed on a machine that is not a hosting server, and every approved capability still has a home.
-   - CON: Resource ceilings and the richer exposure checks are written rules until those capabilities are enabled.
-   - Undo: easy. Nothing has moved. A later answer changes the list before any migration commit.
-
-2. **Confirm the list, and also keep `resource-limits` built in.**
-   - PRO: Principle 11 is enforced on every machine, without enabling a capability.
-   - CON: The core takes on the slice, the ceilings, the pressure checks, and the `unbounded-job` guard. Those settings differ per machine.
-   - Undo: easy before the move. After the move, returning it to the catalog is a file move.
-
-3. **Confirm the list, but keep only the secrets index in the core.** That is `list`, `where`, `add`, the secrets home, and the match check. Move `exposed`, `rotated`, and `retire` to the catalog.
-   - PRO: The core stores locations and never values. Rotation tracking stays optional.
-   - CON: D49–D51 would sit in two homes. A leak can go untracked on a machine that did not enable the rest.
-   - Undo: easy before the move.
-
-You can name a different classification for any capability, including drop.
-
-### 2. Where capabilities live
-
-1. **Framework `catalog/<name>` for general capabilities, machine repository `capabilities/<name>` for machine-only ones. (Recommended.)** Enable records the name and does not copy the folder. Discovery reads both.
-   - PRO: A machine can add a local capability without forking Steward. A general capability updates with the framework. This matches principles 9 and 13.
-   - CON: A rebuild uses both repositories. That is already the rule.
-   - Undo: easy. No folder has moved.
-
-2. **Copy a catalog capability into the machine repository on enable, and load capabilities only from there.**
-   - PRO: The running machine has one capability directory, and its repository holds the files it runs.
-   - CON: Enabled capabilities fork from the framework and drift. An update means copying again.
-   - Undo: medium. The copies would have to be reconciled back to one source.
-
-3. **Keep every capability in the framework. The machine repository only lists names.** This is the layout today.
-   - PRO: One tree, and the current loader already works this way.
-   - CON: A capability that belongs to one machine has nowhere to live except the framework, which cannot hold machine-specific facts.
-   - Undo: easy. It is the current layout.
-
-### 3. License for the generated Claude Code plugin
-
-The repository has no license. Anthropic's directory refuses a plugin that has neither a README of at least 40 words nor a license (`LICENSE` file or a `license` field). `claude plugin validate` does not check either, and the plugin loads without them. The generated plugin today has neither a README nor a license.
-
-1. **MIT. (Recommended.)** A `license` field in the generated plugin, a `LICENSE` file in the framework, and a generated README of at least 40 words.
-   - PRO: One license covers the framework and the plugin. D26 already keeps an MIT notice for the copied parts. Directory submission can proceed later.
-   - CON: The public-release license gets chosen now.
-   - Undo: easy before anyone has received the code. Hard after publication.
-
-2. **Apache-2.0**, with the same README and a license field.
-   - PRO: Adds an explicit patent grant.
-   - CON: The copied parts carry an MIT notice, so the repository would hold two licenses.
-   - Undo: easy before publication. Hard after.
-
-3. **Generate the README now, and leave the license unset.**
-   - PRO: This revision does not choose a license.
-   - CON: Directory submission stays blocked. Local validation still passes.
-   - Undo: easy. Adding the field later is a small change.
-
-### 4. A fresh machine with no `agents.json`
-
-1. **Wire all three harnesses. (Recommended.)** Claude Code, Codex, and Cursor.
-   - PRO: D2 supports all three from the start. The code already does this when the file is missing. An agent installed later is already wired.
-   - CON: `apply` writes system hook files, and copies a plugin into a per-user directory, for a harness that is not installed yet.
-   - Undo: easy. Write `agents.json` with fewer names and run `apply` again.
-
-2. **Wire only detected harnesses.** Claude Code when `~/.claude` exists, Codex when `~/.codex` exists, Cursor when `~/.cursor` exists or a `cursor-agent` or `cursor` binary is on `PATH`.
-   - PRO: `apply` writes nothing for an agent that is not there.
-   - CON: A fresh machine with no agent home gets no wiring. Installing an agent later leaves it unwired until the next `apply`. A leftover directory counts as installed. If Claude Code is absent, `review_agent` cannot stay Claude Code (D34); it becomes the first detected harness, and `doctor` warns when none are installed.
-   - Undo: easy. Edit or delete `agents.json` and run `apply` again.
-
-3. **Write system hooks for all three, and copy the per-user plugin only when that harness's home already exists.**
-   - PRO: System hooks are in place before the agent is installed, and `apply` does not create a home directory just to hold a plugin.
-   - CON: One harness can have hooks and no plugin until the next `apply` after its home exists.
-   - Undo: easy. Change the rule and run `apply` again.
+1. The built-in list in section 3 and the classification in section 8 are confirmed. `resource-limits` stays in the catalog. The full secrets index stays in the core. Nothing is dropped.
+2. Capabilities live in the framework catalog and in the machine repository, as section 4 says.
+3. The license is MIT.
+4. A machine with no `agents.json` wires only the harnesses D99 detects. It does not wire all three.

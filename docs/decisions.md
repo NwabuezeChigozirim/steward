@@ -2,7 +2,7 @@
 
 The operator approved D1–D95. D33–D35 settle the design's open questions and narrow D15 and D30. D36–D39 add native agent plugins and to-dos. D40–D44 add the operator-decision standard. D45–D91 come from the capability reviews. D92–D95 come from the rebuild. They are the basis for the design the operator approved on 2026-11-23. Change one only with the operator's approval, and record the change here.
 
-D96–D99, in section M, are proposals from the lean-core revision of 2026-11-25. The operator has not answered them. They do not change D1–D95 until then. `design.md` describes the target those proposals would produce.
+The operator approved D96–D99 on 2026-11-25. They narrow D4 and D93. D92, D94, and D95 stay as approved. `design.md` is the target those decisions produce.
 
 "Operator" is the person who gives the agents their instructions. "Machine" is a server that Steward runs on.
 
@@ -231,13 +231,15 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | D94 | On the rebuilt machine the agents still run as root; a dedicated agent account stays a parked to-do. The same hostnames and the same platform (Coolify, Traefik, Authentik) are used. |
 | D95 | Each machine's own settings repository is a private GitHub repository, so a machine's settings survive a wipe and rule proposals become real pull requests. |
 
-## M. Lean core (proposed 2026-11-25, pending)
+## M. Lean core (operator, 2026-11-25)
 
-These four rows are proposals. They are not decisions. The questions they ask, with the options, are in `design.md` section 9.
+D96 replaces the sentence in D4 that the core requires a workload platform, a web entry point, and a login gate. The core is the machinery every machine runs. A platform is a capability a machine enables. Slots stay, and a machine still enables at most one capability per slot, so a different platform still plugs in without a fork.
 
-| # | Proposal |
+D96 also replaces the bootstrap sequence in D93. `steward bootstrap` installs Steward and wires the harnesses that are on the machine. Base packages, SSH hardening, Docker, Tailscale, Coolify, and Authentik stay specified as the capabilities that own them, and they run when that capability is enabled. D92, D94, and D95 are unchanged: the first machine is still rebuilt from Git and its secrets, agents still run as root, and that machine still uses Coolify, Traefik, and Authentik by enabling those capabilities.
+
+| # | Decision |
 |---|---|
-| D96 | Pending. The core is the machinery in `design.md` section 3: the listed commands, the core policy, the hook engine, the seven core guards plus the commit-authorship guard and check, the core checks, the machine-repository layout, to-dos, operator decisions, the mistake loop, the harness generator, one fresh-machine install command, commit-authorship, and the secrets index with its current commands. Every other existing capability becomes an optional catalog capability. None are dropped. This would narrow D4: the core would not require a workload platform, a web entry point, or a login gate. Slots would stay, and a machine would still enable at most one capability per slot. It would also narrow D93: `steward bootstrap` would install Steward and wire the harnesses only. The other steps D93 names would stay specified and would run from the capability that owns them, when that capability is enabled. D92, D94, and D95 would stay as they are. `machine.json` would keep `name` and `capabilities`; `role` would become optional. |
-| D97 | Pending. General capabilities would live in the framework at `catalog/<name>`. Machine-specific capabilities would live in the machine repository at `capabilities/<name>`. `steward capability enable` would record the name and would not copy the folder. The loader, guard discovery, check discovery, command discovery, and the generator would read both places. A name in both places would be an error. |
-| D98 | Pending. The generated Claude Code plugin would include a README of at least 40 words and a license, so a later directory submission can succeed. The repository has no license today. Which license is not chosen. |
-| D99 | Pending. When `agents.json` is absent, which harnesses `steward apply` wires is not chosen. The code today wires Claude Code, Codex, and Cursor. |
+| D96 | The core is the CLI (`help`, `status`, `doctor`, `apply`, `bootstrap`, `todo`, `decisions`, `mistake`, `review`, `hook`, `mcp-run`, `new command`, `capability`, `secret`), `core/policy.md`, the hook engine, the guards `destructive`, `secret-output`, `attribution`, `git-bypass`, `public-port`, `self-merge`, `todo-files`, and `decision-format`, the core checks (including `public-listeners`, `secrets-index`, and `commit-authorship`), the machine-repository layout, to-dos, operator decisions, the mistake loop, the harness generator, and one fresh-machine install. Commit-authorship, the mistake loop, and the full secrets index (`list`, `where`, `add`, `exposed`, `rotated`, `retire`, the secrets home, and `secrets-index`) are built in. These move to the optional catalog and are not dropped: `access`, `artifact-delivery`, `authentik`, `backups`, `coolify`, `exposure`, `health`, `private-web`, `resource-limits`, `tools`, `traefik`, `workspaces`. `doctor` stays in the core. `machine.json` keeps `name` and `capabilities`; `role` is optional. |
+| D97 | General capabilities live in the framework at `catalog/<name>`. Machine-specific capabilities live in the machine repository at `capabilities/<name>`. `steward capability enable` records the name and does not copy the folder. The loader, guard discovery, check discovery, command discovery, and the generator read both places. A name in both places is an error. |
+| D98 | The framework is MIT. The generated Claude Code plugin sets `"license": "MIT"` and includes a README of at least 40 words. |
+| D99 | When `agents.json` is absent, `steward apply` wires only harnesses it can see: Claude Code when `~/.claude` exists, Codex when `~/.codex` exists, Cursor when `~/.cursor` exists or `cursor-agent` or `cursor` is on `PATH`. It does not wire all three. `agent-wiring` fails when a harness is installed and not wired. |
