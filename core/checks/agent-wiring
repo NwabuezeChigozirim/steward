@@ -46,6 +46,11 @@ for agent in config.agents:
         failed = True
         finding(f"{agent} plugin", f"the steward plugin is not installed ({where})",
                 "Run steward apply --check for details; steward apply installs it once installing is built")
+for agent in agents.detect(context.admin_home):
+    if agent not in config.agents:
+        failed = True
+        finding(f"{agent}", "is installed here but not wired: it runs without Steward's policy and guards",
+                "Add it to agents in agents.json (or set \"agents\": \"detected\"), then steward apply --install")
 if not failed and unknown:
     skip(f"{unknown} agent files can only be read as root")
 sys.exit(1 if failed else 0)
