@@ -1,462 +1,310 @@
 # Steward design
 
-Status: approved by the operator on 2026-11-23. Built on `decisions.md` (D1–D35) and `overview.md`.
+Status: approved by the operator on 2026-11-25, including D96–D99. D1–D95 stay in force except where D96 narrows D4 and D93. The 14 governing principles in `overview.md` are unchanged. `command-standard.md` still governs every command and check.
 
-Sections:
-
-1. Two repositories
-2. Where things live on a machine
-3. The framework repository
-4. Capabilities and roles
-5. The machine repository
-6. The `steward` CLI
-7. Enforcement: guards, checks, paved commands
-8. Agent adapters
-9. To-dos
-10. Operator decisions
-11. The mistake loop
-12. The core policy (draft text)
-13. Build order
-14. Moving the first machine onto Steward
-15. Open design questions
+The revision is a lean core that is native to Claude Code, Codex, and Cursor. The core is what every Steward machine runs. A capability is optional, and a machine turns it on by name.
 
 ## 1. Two repositories
 
-| Repository | Holds | Visibility | Lives at |
-|---|---|---|---|
-| `steward` (this one) | The framework: core policy, CLI, capabilities, adapters, adapted skills, templates, tests | Private now, public later (D6) | `/opt/steward` on each machine |
-| Machine repository, one per machine | What only that machine has: which role and capabilities, their settings, notes on what cannot be observed, decisions, machine-wide to-dos, secret-location index, machine-only rules | Always private | `/etc/steward` on that machine |
-
-A machine is rebuilt from these two repositories plus its secrets (principle 9). Nothing in `steward` names a person, domain, address or device; a test fails if it does.
-
-## 2. Where things live on a machine
-
-One fixed place for each kind of thing (D24). These are defaults; the machine repository can override a path.
-
-| Kind | Location | Owner and mode | In Git |
-|---|---|---|---|
-| Framework | `/opt/steward/` | root, read-only to agents by convention; changed by pull request | `steward` repository |
-| Machine settings and notes | `/etc/steward/` | root | machine repository |
-| Generated files (rendered policy, check results, caches) | `/var/lib/steward/` | root | no, rebuilt by `steward apply` |
-| Event log and mistake ledger | `/var/lib/steward/events/`, `/var/lib/steward/ledger/` | root, 0600 | no (may hold redacted evidence) |
-| Secrets | `/var/lib/steward/secrets/` | root, 0700 directory, 0600 files | never; the password manager is the recovery root |
-| Agent tools | `/opt/steward-tools/<tool>/`, with a `tool.json` in each and links in `/usr/local/bin` | root | the tool list is generated from the `tool.json` files |
-| Backups | `/var/backups/steward/<source>/` | root, 0600 | no |
-| Scratch for agents | `/var/tmp/steward/` | root | no, cleaned by age |
-| Project workspaces | `/home/projects/<slug>/` | unprivileged `projects` account | each project's own repository |
-
-`steward doctor` reports anything that breaks this layout: unknown files at the top of `/root`, secrets outside the secrets directory, a secret file inside a Git tree, tools on the PATH with no `tool.json`, backups outside the backup directory.
-
-## 3. The framework repository
-
-```
-steward/
-  README.md
-  LICENSE, NOTICE              # NOTICE keeps the pstack MIT notice (D26)
-  bin/steward                  # entry point: finds and runs commands
-  lib/steward/                 # shared Python helpers (config, output, redaction, events)
-  core/
-    policy.md                  # the short always-loaded policy (section 12)
-    principles.md              # the 14 governing principles
-    commands/                  # built-in commands: help, status, doctor, apply, ...
-    checks/                    # built-in doctor checks (layout, wiring, secrets)
-    guards/                    # built-in guards (secret output, attribution, ...)
-  capabilities/
-    <name>/                    # section 4
-  roles/
-    dev.json
-    host.json
-  adapters/
-    claude-code/
-    codex/
-    cursor/
-  skills/                      # adapted pstack skills and principles (D28)
-  templates/
-    machine/                   # skeleton of a new machine repository
-    command                    # skeleton used by `steward new command`
-  tests/
-  docs/
-```
-
-Language: Python 3.11 or later, standard library only. Ubuntu 24.04 and Debian 12 ship it, so a fresh server needs nothing installed before Steward runs. Individual commands may be Bash or Python. Settings files are JSON (D35): Python reads it with no extra packages, and it is strict. JSON has no comments, so every settings file may carry a `"_note"` field for a short human explanation, and `steward doctor` validates each file against its expected shape so a syntax mistake fails loudly.
-
-## 4. Capabilities and roles
-
-A capability is one folder that holds everything it needs (D25):
-
-```
-capabilities/private-web/
-  capability.json        # name, summary, slot it fills (if any), what it requires, settings it takes
-  policy.md              # a few lines added to the agents' policy when enabled
-  commands/              # e.g. add-private-app
-  checks/                # e.g. every route marked private carries the login gate
-  guards/                # e.g. refuse a route change that drops the gate
-  install                # idempotent; --check reports drift
-  uninstall
-  README.md
-```
-
-Platform slots (D4): `workloads`, `ingress` and `gate`. A capability can fill one slot. The first set is `coolify` (workloads), `traefik` (ingress) and `authentik` (gate). A machine enables at most one capability per slot. Capabilities that need a slot, such as `private-web`, call it through a small slot interface (`deploy`, `route`, `protect`), not the platform directly. Someone using a different platform writes a capability for the slot and keeps everything above it.
-
-The capabilities were reviewed one by one before building; `decisions.md` section L (D45–D90) is the authority on what each one does. First capabilities, taken from what the first machine already does, plus four added in the review (`secrets`, `access`, `tools`, `health`):
-
-| Capability | Does | Slot |
+| Repository | Holds | Lives at |
 |---|---|---|
-| `commit-authorship` | System-wide Git hook: no agent attribution, no agent identity | none |
-| `resource-limits` | CPU and memory ceilings for containers and host jobs; reconcile timer | none |
-| `exposure` | No public ports unless declared; declared public ports listed in settings | none |
-| `workspaces` | Unprivileged project account and workspace layout | none |
-| `coolify` | Workload platform | workloads |
-| `traefik` | Web entry point | ingress |
-| `authentik` | Login gate | gate |
-| `private-web` | PUBLIC-WEB / PRIVATE-WEB classification for web apps | uses all three slots |
-| `artifact-delivery` | Publish files for the operator to download on another device | uses ingress and gate |
-| `device-testing` | Android test phone over Tailscale | none |
-| `backups` | Scheduled backups into the backup directory, with freshness checks | none |
-| `mistake-loop` | Logger, daily review, ledger, pull requests (section 11) | none |
-| `decisions` | How agents ask the operator; answer log and kept decisions (section 10) | none |
+| Framework (this one) | Core, catalog, adapters, templates, tests | `/opt/steward` |
+| Machine repository, one per machine | What only that machine has | `/etc/steward` |
 
-Roles are lists of capabilities with default settings:
+A machine is rebuilt from these two repositories plus its secrets (principle 9). The framework holds nothing personal. A test fails if it does.
 
-```json
-{
-  "_note": "roles/host.json: a machine that hosts live products",
-  "capabilities": ["commit-authorship", "resource-limits", "exposure", "backups",
-                   "mistake-loop", "coolify", "traefik", "authentik", "private-web"]
-}
+Language: Python 3.11 or later, standard library only. Tests are `python3 -m unittest discover -s tests`. Settings files are JSON (D35): one object, no duplicate keys, unknown keys rejected, and an optional `"_note"`.
+
+## 2. Where things live
+
+One fixed place for each kind of thing (D24). The machine repository can override a path.
+
+| Kind | Location | In Git |
+|---|---|---|
+| Framework | `/opt/steward/` | framework repository |
+| Machine settings | `/etc/steward/` | machine repository |
+| Generated policy, rendered plugins, check results | `/var/lib/steward/` | no, rebuilt by `steward apply` |
+| Event log and mistake ledger | `/var/lib/steward/events/`, `/var/lib/steward/ledger/` | no |
+| Secret files | `/var/lib/steward/secrets/` (directory 0700, files 0600) | never |
+| Agent tools | `/opt/steward-tools/<tool>/` | the tool list is generated from each `tool.json` |
+| Backups | `/var/backups/steward/<source>/` | no |
+| Scratch | `/var/tmp/steward/` | no |
+| Project workspaces | `/home/projects/<slug>/` | each project's own repository |
+
+The tools, backups, and workspace homes are reserved by D24. The core creates the secrets home, because principle 14 needs it. The other homes are created by the capability that uses them.
+
+## 3. The core
+
+This is D96.
+
+The core is small because anything mechanical that only some machines need is a capability. The core still has to enforce the principles that are true on every machine: the operator decides (10), nothing is exposed unless declared (11), one source for every agent (13), and a human is accountable for commits and secrets (14).
+
+```
+bin/steward                  # finds and runs commands
+bin/steward-hook             # the only program a harness hook runs
+lib/steward/                 # shared helpers
+  hookrun.py                 # session line, logging, guard result
+  hookio.py                  # one event shape for every harness
+  guards.py                  # load and run guards
+core/
+  policy.md                  # the short always-loaded policy
+  commands/                  # the commands below
+  checks/                    # the core checks below
+  guards/                    # the core guards below
+  skills/                    # steward, todo, operator-decisions
+  slash-commands.json        # /todo, /doctor, /status
+catalog/<name>/              # general capabilities (section 4)
+adapters/                    # one directory per harness (section 6)
+templates/
+tests/
+docs/
 ```
 
-`dev` adds `workspaces`, `artifact-delivery` and `device-testing` and leaves the hosting capabilities optional. A machine picks a role and can add or remove capabilities.
+### Commands
+
+`steward help` builds its listing from command headers (D17). `command-standard.md` is the rule for headers, dry run, exit codes, and the check protocol.
+
+| Command | Does |
+|---|---|
+| `help` | Lists commands, checks, guards, and capabilities |
+| `status` | Prints live facts. It does not read a stored description of the machine |
+| `doctor` | Runs the core checks, the checks of enabled capabilities, and the machine's own checks |
+| `apply` | Renders and installs the harness files. `--check` and `--dry-run` change nothing |
+| `bootstrap` | The one fresh-machine install (section 7) |
+| `todo` | Machine and project to-dos (D37–D39) |
+| `decisions` | The kept-decision register (D40–D44) |
+| `mistake` | Adds one redacted mistake by hand |
+| `review` | The daily mistake-loop review (D20–D23, D30–D31) |
+| `hook` | Dry-runs a guard decision. Harness hooks call `steward-hook`, because exit 2 there means "block" and exit 2 from the CLI means usage |
+| `mcp-run` | Starts one MCP server. It reads secret values at launch and writes none into a harness file |
+| `new command` | Writes a command from the template |
+| `capability` | `list`, `enable`, `disable`, `new`, `check` |
+| `secret` | `list`, `where`, `add`, `exposed`, `rotated`, `retire`. Values are never printed |
+
+`review` and `secret` are core commands under this proposal. Today `review` lives in the `mistake-loop` capability and `secret` lives in the `secrets` capability. Folding them in is part of D96.
+
+### Policy
+
+`core/policy.md` is the whole always-loaded policy. Each enabled capability appends its `policy.md`, in name order. The proposed text is the current policy with one change: it no longer tells the agent to install tools with `steward tool add`. That sentence moves into the tools capability, which is optional, and the core policy must not name a command that may be absent. The ceilings sentence stays, because it is principle 11. `core/policy.md` is unchanged until this revision is approved and the build starts.
+
+### Hook engine
+
+Every harness hook runs `bin/steward-hook --agent <harness> <event>`. `hookio.py` turns that harness's payload into one event. `guards.py` loads the guards and runs those whose `KINDS` include the event. `hookrun.py` writes the redacted event, adds the session line, and returns the result. A denial exits 2. Anything that goes wrong exits 1, which all three harnesses treat as carry on. A guard that cannot load is skipped and logged. Guards are a guide, not a security boundary (overview).
+
+Core guards:
+
+| Guard | Blocks |
+|---|---|
+| `destructive` | Volume deletion, `rm -rf` on data paths, restores that replace grants |
+| `secret-output` | Commands that print environments, secret files, or raw platform responses |
+| `attribution` | Agent attribution in commits, tags, and pull requests, and `--no-verify` |
+| `git-bypass` | Hook-path overrides, identity overrides, and edits to the installed Git hooks. This moves in with commit-authorship |
+| `public-port` | Publishing a container port on a public address unless that port is declared |
+| `self-merge` | An agent merging a mistake-loop pull request (D30) |
+| `todo-files` | Direct edits of to-do files (D37) |
+| `decision-format` | A malformed question to the operator (D40, D42) |
+
+`public-port` reads the machine's port declaration and fails closed when that file is missing or invalid. The exposure capability extends the same file with hosts, classes, and routes. The guard stays in the core so principle 11 holds on a machine that has not enabled exposure.
+
+`destructive` and `public-port` stay overridable with `STEWARD_APPROVED=<guard>`, and the override is logged. The other guards are not overridable.
+
+### Checks
+
+A check follows the protocol in `command-standard.md`. `doctor` runs three sets: the core checks, the checks of each enabled capability, and the machine repository's `rules/checks/`. "Core checks only" means the framework ships no other checks in `core/checks/`.
+
+| Check | Looks at |
+|---|---|
+| `headers-valid` | Command, check, and guard headers |
+| `machine-repository` | The machine repository exists, is a clean Git tree, and its JSON is valid |
+| `home-layout` | No loose files at the top of the administrator's home (D24) |
+| `public-listeners` | Listeners on non-loopback addresses match the declared public ports |
+| `secret-file-modes` | Secret-bearing files are not group-readable or world-readable, and the secrets home is 0700 |
+| `secrets-index` | The index matches the secrets home. Moves in with the secrets capability |
+| `todos-valid` | Every to-do file |
+| `decisions-valid` | Every kept decision |
+| `agent-wiring` | The enforcement layer for each enabled harness is present |
+| `commit-authorship` | Git identity and the installed hooks match the machine repository. Moves in with commit-authorship |
+
+`container-limits` moves to the resource-limits capability. It runs when that capability is enabled.
+
+### What else is core
+
+To-dos, operator decisions, and the mistake loop stay in the core. They are how the machine remembers, asks, and learns (principles 4 and 8, D20–D23, D37–D44). The mistake loop's timer is installed by `apply`, because the loop is no longer a capability. The review does nothing when there is no new event (D31).
+
+Commit-authorship stays in the core. Principle 14 says commits are authored by the operator. The Git hooks are the enforcement Git itself runs (D45–D47). The operator's name and email live in the machine repository's `config/identity.json`. The framework has no Git identity.
+
+The secrets index stays in the core, as `secrets.json` in the machine repository (D49–D51). It records name, kind, location, who uses it, how to recover it, and status. It never holds a value. The secrets home is the only place a file secret is stored. The items D52 already deferred stay deferred.
+
+The three core skills ship in every plugin. Their frontmatter is `name` and `description` only, so one file loads in every harness. The adapted pstack skills (D28) are optional skills named in `agents.json` when they are added. They are not part of this core.
+
+## 4. Capabilities
+
+A capability is one folder (D25).
+
+```
+<name>/
+  capability.json     # name, summary, requires, settings, optional slot
+  policy.md           # a few lines, appended when the capability is enabled
+  README.md
+  install             # executable, idempotent, accepts --dry-run
+  uninstall           # executable, idempotent, accepts --dry-run
+  commands/           # optional
+  checks/             # optional
+  guards/             # optional
+```
+
+`capability.json` uses the keys `name`, `summary`, `requires`, and `settings`. `name` equals the folder name. `requires` and `settings` are lists. `slot` is optional and is one of `workloads`, `ingress`, or `gate`. Any other key is an error. A machine enables at most one capability per slot. The core does not require any slot to be filled. That is the narrowing of D4 inside D96. The slot rule itself stays.
+
+`settings` names files in the machine repository's `config/` directory. Commands and checks read those files and refuse unknown keys.
+
+`install` and `uninstall` follow the command standard's exit codes. They are safe to run again. `--dry-run` changes nothing. They never print a secret value.
+
+`steward capability check` validates this contract. `steward capability new <name>` writes a folder that passes the check. Without `--machine` it writes into the framework catalog, because a general capability is a framework change. With `--machine` it writes into the machine repository.
+
+`steward capability enable <name>` runs that folder's `install`, then adds the name to `machine.json`. `disable` runs `uninstall`, then removes the name. Neither command rewrites harness files. `steward apply` is the only writer of those files, and installing them still needs the operator's approval.
+
+### Where a capability lives
+
+This is D97. The split:
+
+| Kind | Where | Why |
+|---|---|---|
+| General | `catalog/<name>` in the framework | One source for every machine (principle 13). Enable records the name and does not copy the folder |
+| Machine-specific | `/etc/steward/capabilities/<name>` | It must not enter the framework (principle 9) |
+
+Discovery order for commands, checks, and guards:
+
+1. The machine repository's `commands/` and `rules/`.
+2. Each enabled capability in the machine repository.
+3. Each enabled capability in the catalog.
+4. The core.
+
+The generator reads the same enabled set when it appends policy. A name that exists in both the machine repository and the catalog is an error, reported by `doctor` and by `capability check`. A command name used twice is an error.
 
 ## 5. The machine repository
 
 ```
 /etc/steward/
-  machine.json        # name, role, extra or removed capabilities, slot choices,
-                      # operator Git identity, path overrides
-  agents.json         # which agents, skills and MCP servers (section 8)
-  config/<capability>.json   # settings per capability: budgets, public ports, domains
-  notes/              # one small file per topic, only what cannot be observed:
-                      # why a choice was made, who owns what, things outside the machine
-  decisions/          # kept decisions, one JSON file each (section 10)
-  rules/              # this machine's own guards and checks from the mistake loop
-  commands/           # this machine's own commands
-  secrets.md          # index: secret name -> location; never a value
-  todo/               # machine-wide to-dos, one JSON file each (section 9)
+  machine.json              # name, capabilities, optional role, path overrides
+  agents.json               # harnesses, skills, review agent, MCP servers (section 6)
+  secrets.json              # index of secret locations; never a value
+  config/<capability>.json
+  capabilities/<name>/      # machine-specific capabilities
+  notes/                    # only what cannot be observed
+  decisions/                # kept decisions, one JSON file each
+  rules/checks/             # checks from the mistake loop
+  rules/guards/
+  commands/
+  todo/
 ```
 
-There is no state file. `steward status` prints the live facts instead (section 6). Notes are limited to topics that cannot be observed; a check flags notes that repeat a fact a command can read, such as a list of open ports.
+There is no state file. `steward status` prints the live facts (principle 6).
 
-## 6. The `steward` CLI
+`machine.json` requires `name` and `capabilities`. `role` becomes optional under D96. A role is a named list of catalog capabilities the machine may keep. It is a label and a preset, not a second way to enable capabilities. Bootstrap does not apply a role. D5 leaves room for roles and does not require one.
 
-Every command is a file with a header. `steward help` builds its listing from these headers, so there is no separate list to fall out of date (D17).
+`agents.json` is strict when it exists. Its keys are `agents`, `skills`, `review_agent`, and `mcp`. `review_agent` is one of the listed harnesses. When the file is missing, D99 wires only the harnesses that are installed: Claude Code when `~/.claude` exists, Codex when `~/.codex` exists, and Cursor when `~/.cursor` exists or `cursor-agent` or `cursor` is on `PATH`. The review agent is Claude Code when that harness is among them, otherwise the first one that is installed.
 
-```bash
-#!/usr/bin/env bash
-# @command  add-private-app
-# @summary  Create a web app that only the operator can open after signing in
-# @writes   yes        # yes: must support --dry-run
-# @risk     medium     # low | medium | high | critical, from the policy's levels
-# @needs    coolify traefik authentik
-```
+`secret_env` on an MCP server maps an environment variable to a file name in the secrets home. `mcp-run` reads it at launch.
 
-Rules for every command, carried over from the first machine's earlier command standard:
+## 6. The canonical model
 
-1. `--help` prints the header comment.
-2. Check prerequisites before changing anything, and refuse with a clear reason.
-3. `--dry-run` for anything that writes: show the change, make none.
-4. Back up before overwriting.
-5. Verify the result, then report it. A command that reports success without checking fails review.
-6. Roll back on failure.
-7. Idempotent: running it again is safe.
-8. Never print a secret value. Read secrets at the point of use.
+One description of Steward is rendered into each harness by that harness's adapter (principle 13, D36). Adapters are the only files that know a vendor's paths and file names. When a vendor changes a format, only that adapter changes.
 
-Commands are found in this order: machine `commands/`, enabled capabilities, then core. A name used twice is an error caught by `steward doctor`.
+The model has six parts:
 
-Built-in commands:
-
-| Command | Does |
+| Part | Shape |
 |---|---|
-| `steward help [topic]` | Lists commands, checks, tools and capabilities; `help <capability>` shows its policy and commands |
-| `steward status` | Live facts: host, OS, allowed versus installed host packages, containers with their limits, public listeners, routes and their class, timers, tools, recent `doctor` result |
-| `steward doctor` | Runs every check; nonzero when something is wrong; also runs on a timer |
-| `steward apply [--check]` | Brings the machine in line with the two repositories: capabilities, adapters, hooks, timers. `--check` changes nothing and reports drift |
-| `steward capability enable/disable <name>` | Runs the capability's install or uninstall, updates `machine.json` |
-| `steward tool add/list/remove` | Installs an agent tool into `/opt/steward-tools` with its `tool.json` and PATH link |
-| `steward secret where <name>` | Prints where a secret is kept, never its value |
-| `steward new command <name>` | Writes a command from the template, in the machine or a capability |
-| `steward mistake "<text>"` | Adds an entry to the mistake log by hand |
-| `steward rule list/disable <id>` | Lists rules from the mistake loop; switches one off |
-| `steward todo add/list/show/note/snooze/done/drop/reopen/summary` | Manages to-dos (section 9) |
-| `steward decisions [keep <answer-id>]` | Shows kept decisions; keeps an answered question as a decision (section 10) |
+| Policy | One Markdown document: the core policy, then each enabled capability's `policy.md` |
+| Hooks | Six events: `session-start`, `prompt`, `before-tool`, `after-tool`, `tool-failed`, `session-end`. Each is a command, `steward-hook --agent <harness> <event>`, and a timeout. A harness with no matching event omits it, and `agent-wiring` reports the gap |
+| Skills | `skills/<name>/SKILL.md` with `name` and `description` only |
+| Commands | A name, a summary, the `steward` command to run, and an argument hint. The core list is `/todo`, `/doctor`, and `/status`. A capability does not add a slash command; its work is a `steward` command |
+| MCP | One entry per server in `agents.json`, started only through `steward mcp-run` |
+| Plugin identity | Name `steward`, the framework version, a description, and author name Steward |
 
-## 7. Enforcement: guards, checks, paved commands
+The enforcement layer is the policy and the hooks, installed where the harness cannot turn them off by disabling a plugin (D36). The experience layer is the native plugin: skills, commands, and MCP.
 
-This follows the ladder in D18.
+The generated Claude Code plugin carries a README of at least 40 words and `"license": "MIT"` (D98). The framework `LICENSE` is the MIT license.
 
-**Make it impossible** where the machine allows it. Example: Docker publishes ports on `127.0.0.1` unless a port is declared public. This needs a fresh-machine test (D32), because the web entry point must then publish 80 and 443 explicitly.
+### Per-harness map
 
-**Guards** block an action before it runs. Every agent's hooks call one entry point, `steward hook <event>`, with the action in a common shape:
-
-```json
-{"agent": "codex", "event": "before-command", "command": "docker inspect app-web", "cwd": "/root"}
-```
-
-The guard answers allow, or deny with a message that names the right way:
-
-```
-Blocked: docker inspect prints container environment, which holds secrets.
-Use: steward inspect <container>   (same output, secret values hidden)
-```
-
-Starting guards, each from a real incident or a rule the first machine already enforces:
-
-| Guard | Blocks | Why |
-|---|---|---|
-| `secret-output` | `docker inspect` without `--format`, printing environment or secret files, raw platform API responses | Credentials were printed into transcripts at least three times |
-| `attribution` | Commits, tags and pull requests with agent attribution; `--no-verify` | Commit-authorship rule (Git hook stays as a second layer) |
-| `public-port` | Publishing a container port on all addresses unless declared public | Exposure rule |
-| `destructive` | Volume deletion, `rm -rf` on data paths, restores that replace grants (`pg_restore --clean`) | Data loss; one restore silently widened database grants |
-| `self-merge` | An agent merging a mistake-loop pull request | D30 |
-
-Guards are a guide, not a security boundary: an agent can still reach the same result another way. `doctor` catches what slips through.
-
-**Checks** detect problems after the fact. `steward doctor` runs them on demand and on a timer. Starting checks:
-
-- Public listeners match the declared public ports.
-- Every route marked private carries the login gate.
-- Every container has CPU and memory ceilings.
-- Installed host packages match the allowed list.
-- Agent wiring matches `agents.json` in both layers, and the enforcement layer is not disabled (`agent-wiring`).
-- Every to-do file is valid (`todos-valid`).
-- Every tool on the PATH has a `tool.json`.
-- Layout: no unknown files at the top of `/root`; secrets only in the secrets directory and never in a Git tree; backups only in the backup directory and not stale.
-- The machine repository has no old uncommitted changes.
-- Guards are wired into every enabled agent.
-
-**Paved commands** make the right way the easy way, for example `steward inspect`, `steward add-private-app`, `steward restore-database`.
-
-## 8. Agent adapters
-
-`/etc/steward/agents.json` is the one list:
-
-```json
-{
-  "agents": ["claude-code", "codex", "cursor"],
-  "skills": ["correct", "reflect", "recall"],
-  "review_agent": "claude-code",
-  "mcp": {
-    "rea": { "command": "/usr/local/bin/rea" },
-    "hostinger": {
-      "command": "/usr/local/bin/hostinger-api-mcp",
-      "secret_env": { "HOSTINGER_API_TOKEN": "hostinger-api.token" }
-    }
-  }
-}
-```
-
-`skills` names skills from `steward/skills`, plus any the machine adds. `secret_env` maps an environment variable to a file name in the secrets directory; the value is read at launch and never written into an agent's settings file. `review_agent` picks the agent that runs the daily review (D34).
-
-Each agent gets Steward in two layers (D36), both generated from the same core by `steward apply`.
-
-**Enforcement layer.** The rendered policy, the hooks that call `steward hook`, and the mistake logger. It is installed at the strongest machine-level place each agent offers, so it stays on when a plugin is disabled.
-
-| | Claude Code | Codex | Cursor |
+| Canonical | Claude Code | Codex | Cursor |
 |---|---|---|---|
-| Policy | `/etc/claude-code/CLAUDE.md` (managed memory) imports the rendered policy | `~/.codex/AGENTS.md` links to it (no machine-wide place exists) | `/AGENTS.md` link, and `~/.cursor/rules/00-steward.mdc` holding a generated copy |
-| Hooks to `steward hook` | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SessionEnd` in the drop-in `/etc/claude-code/managed-settings.d/50-steward.json`; users cannot disable managed hooks | The same events minus `PostToolUseFailure`, as managed `[hooks]` in `/etc/codex/requirements.toml` with `[features] hooks = true`, trusted by policy and not switchable off by a user | `sessionStart`, `beforeSubmitPrompt`, `preToolUse`, `postToolUse`, `postToolUseFailure`, `sessionEnd` in `/etc/cursor/hooks.json`; a deny from any source wins |
+| Policy | `/etc/claude-code/CLAUDE.md`, the managed policy file, imports the rendered policy | `~/.codex/AGENTS.md` links to the rendered policy. No machine-wide policy file is known | `/AGENTS.md` links to the rendered policy, and `~/.cursor/rules/00-steward.mdc` holds a generated copy with `alwaysApply: true` |
+| Hooks | `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `SessionEnd` in `/etc/claude-code/managed-settings.d/50-steward.json` | The same events except the failure event, in `/etc/codex/requirements.toml`, with `[features] hooks = true` | `sessionStart`, `beforeSubmitPrompt`, `preToolUse`, `postToolUse`, `postToolUseFailure`, `sessionEnd` in `/etc/cursor/hooks.json`, version 1 |
+| Skills | `skills/<name>/SKILL.md` in the plugin | `skills/<name>/SKILL.md` in the plugin | `skills/<name>/SKILL.md` in the plugin |
+| Commands | `commands/<name>.md` | Rendered as skills. The packaging docs describe skills, not slash commands | `commands/<name>.md` |
+| MCP | `.mcp.json`, command `steward mcp-run` | `mcp.json`, stdio, command `steward mcp-run` | `mcp.json`, command `steward mcp-run` |
+| Manifest | `.claude-plugin/plugin.json` in a local marketplace | Root `plugin.json` with the Agent Plugins schema, plus `.agents/plugins/marketplace.json` | `.cursor-plugin/plugin.json` |
+| Installed at | Marketplace registered in `~/.claude/settings.json` as `steward@steward-local` | A copy under `~/.codex/plugins/cache/steward-local/steward` | A copy under `~/.cursor/plugins/local/steward` |
 
-Where an agent has no machine-level place that a user cannot switch off, a `doctor` check (`agent-wiring`) reports a missing or disabled enforcement layer.
+`apply` copies the Cursor plugin into that local directory. Cursor skips a symlink there whose target sits outside the directory.
 
-**Experience layer.** A native plugin per agent: Claude Code (`claude plugin`), Codex (`codex plugin`) and Cursor (local plugin with `plugin.json`). It holds the skills (D28), slash commands such as `/todo`, `/doctor` and `/status`, subagents where the agent supports them, and the MCP servers from `agents.json`.
+`apply` writes only paths it owns. It backs up what it replaces. `--check` reports drift and exits 1 when something differs or validation fails. `--dry-run` reports the same and exits 1 only when validation fails. `--keep <dir>` keeps the rendered tree. `--install` writes, and it requires the operator's approval.
 
-```
-adapters/
-  claude-code/   template: plugin manifest, how skills, commands, subagents and hooks map to Claude Code
-  codex/         template: the same for Codex
-  cursor/        template: the same for Cursor
-```
+### What was verified for this map
 
-The three plugins are generated from the core and the enabled capabilities, never edited by hand, so they cannot drift apart (principle 13). Each template maps the core onto that agent's features, using only behaviour verified in `docs/agent-hooks.md` or the vendor's docs; when a vendor changes its plugin format, only its template changes. Every slash command calls a `steward` command, so the behaviour is the same in every agent. Codex plugins have no slash commands, so each becomes a skill there. MCP servers are started through `steward mcp-run <name>`, which reads secrets at launch, so no secret value is written into any agent's settings (built in step 5). Generated plugins are validated with the agent's own tools where they exist (`claude plugin details` for token cost, `claude plugin eval` for behaviour).
+Verified from vendor documentation on 2026-11-25. No harness CLI is installed in this workspace, so none of this was re-run in a live session. `claude plugin validate` did not run.
 
-The rendered policy is `/var/lib/steward/AGENTS.md`: the core policy followed by the `policy.md` of each enabled capability. Adapters change only a block they mark as their own in an existing file and leave the operator's other settings alone. `steward apply --check` reports drift in both layers. An agent that lacks a hook event falls back to the next level down: the matching `doctor` check catches the mistake after the fact.
+- Claude Code loads a managed policy from `/etc/claude-code/CLAUDE.md` on Linux, and managed settings from `/etc/claude-code/managed-settings.json` and `managed-settings.d/*.json`. A user or project `disableAllHooks` does not turn off managed hooks. The hook events in the table are still in the hooks reference. `claude plugin validate` checks the manifest. With `--strict`, a missing version, description, or author fails the check. A README of at least 40 words, not counting words in code blocks, and a `LICENSE` file or a `license` field are required to submit the plugin to Anthropic's directory. The plugin loads without them, and `claude plugin validate` does not check them. The plugin rendered today has neither.
+- Codex plugin packaging uses a root `plugin.json` (`$schema` `https://agent-plugins.org/schemas/1.0.0/plugin.schema.json`), a `skills/` directory, and `mcp.json`. Marketplace entries carry an installation policy, an authentication policy, and a category. Current Codex config accepts hooks in `requirements.toml`.
+- Cursor's Linux enterprise hook file is `/etc/cursor/hooks.json`. It is the highest-priority source, and a deny from any source wins. The events in the table are in the current hooks reference. A local plugin lives at `~/.cursor/plugins/local/<name>` with `.cursor-plugin/plugin.json`, and that format includes skills, commands, and `mcp.json`.
 
-The adapted skills (D28) need no Cursor-only models or subagent types. Where an agent has a better native form, such as a subagent, its template uses it.
+Carried from the current adapters and from `docs/agent-hooks.md` (verified 2026-11-23), and not re-checked against a live session or a newer vendor page in this pass:
 
-## 9. To-dos
+- Codex policy at `~/.codex/AGENTS.md`, and the claim that Codex has no machine-wide policy file.
+- The Cursor rule file `~/.cursor/rules/00-steward.mdc`.
+- Hook payloads, exit code 2, and session-start context fields.
+- Whether Cursor fires `preToolUse` for `AskQuestion`, and whether Codex fires it for `request_user_input`.
 
-To-dos replace the single backlog file (D37–D39).
+`docs/agent-plugins.md` and the adapter changes wait until this revision is approved.
 
-**Storage.** One JSON file per to-do. Machine-wide to-dos are in the machine repository's `todo/`; project to-dos are in the project repository's `.steward/todo/`, so they travel with the project. One file per item means two agents adding at once never clash.
+## 7. Install
 
-```json
-{
-  "id": "T-20261123-7k2q",
-  "title": "Close the public ports that bypass the login gate",
-  "scope": "machine",
-  "status": "open",
-  "added": "2026-11-23",
-  "added_by": "claude-code",
-  "remind": "2026-12-01",
-  "notes": [{"date": "2026-11-23", "text": "Found by steward doctor; needs the operator's go-ahead."}]
-}
-```
+`steward bootstrap` is the one fresh-machine command. It is safe to run again.
 
-`status` is `open`, `done` or `dropped`. `remind` is a date or `null`. Unknown keys are refused.
+1. Require Python 3.11 or later. The framework tree is already on the machine, at `/opt/steward` or at `STEWARD_HOME`.
+2. Create `/etc/steward` when it is missing: `machine.json`, `config/`, `commands/`, `rules/checks/`, `rules/guards/`, `decisions/`, `todo/`, `notes/`, `capabilities/`, and an empty `secrets.json`.
+3. Write `agents.json` for the harnesses D99 detects. The operator's Git name and email go in `config/identity.json` in the machine repository, which is where commit-authorship already reads them. Bootstrap refuses to invent them.
+4. Create `/var/lib/steward` and the secrets home at mode 0700.
+5. Install the commit-authorship Git hooks from the identity in the machine repository.
+6. Run `steward apply --install` for the harnesses in `agents.json`.
+7. Run `steward doctor` and print the result. A core check that cannot run yet exits 3, which means skipped, and does not fail the install.
 
-**Changes only through the CLI.** `steward todo add | list | show | note | snooze | done | drop | reopen | summary`. `add` takes its scope from the current directory (inside a project workspace means that project), or from `--machine` or `--project <name>`. `list --all` shows every scope. A guard blocks direct edits of to-do files, and the `todos-valid` doctor check validates every file.
+Bootstrap stops there. Base packages, SSH hardening, Docker, Tailscale, and the platform capabilities run when the operator enables the capability that owns them. That is the narrowing of D93 inside D96. D92, D94, and D95 stay. On the first machine, D94 still means enabling Coolify, Traefik, and Authentik after bootstrap, by name.
 
-**Capture.** The core policy tells agents to record a to-do with `steward todo add` when the operator asks them to remember something or do it later, and to confirm with its id. Each agent's plugin offers `/todo`, which calls the same command.
+`steward apply` is how an existing machine is brought back in line. It renders the canonical model, validates it, and with `--install` writes the enforcement layer and the plugins.
 
-**Reminders.** At the start of every session, the `SessionStart` hook adds the output of `steward todo summary` to the agent's context: one line such as `3 open to-dos, 1 due: steward todo list --all`, or nothing when nothing is open. A reminder date must be today or later. The agent mentions due items once in its first reply; the operator asks for the full list when they want it. A to-do whose `remind` date has come is shown as due. No reminder channel outside chat for now (D39).
+## 8. Migration of existing capabilities
 
-**Unchanged rule.** A to-do is context, not an instruction. An agent never starts one on its own.
+Nothing moves in this revision. After the operator answers section 9, each capability is moved once, in its own commit, and it has to pass the contract and its existing tests. Git history keeps every folder. A drop removes the folder from the tree and leaves it in history. No folder is rewritten to sneak past the contract.
 
-## 10. Operator decisions
+`device-testing` is specified (D90) and is not in the tree. There is nothing to move. It stays a future catalog capability until the operator asks for it.
 
-How agents bring a decision to the operator, and which decisions are kept (D40–D44). Delivered by the `decisions` capability.
-
-**When to ask (D43).** Only when the decision is the operator's: high or critical risk, hard to undo, money, credentials, scope, taste such as naming, or anything the operator has said they want to decide. Otherwise the agent picks the sensible default, says what it chose, and carries on. When only one path is sensible, the agent states it instead of inventing alternatives.
-
-**How to ask (D42).** With the agent's own question tool where it has one, otherwise in a fixed text format. One to four related questions at a time, each with two to four real options. A recommended option comes first, marked "(Recommended)", with a one-line reason. Every option states its pros, its cons, and how easy it is to undo (`Undo: easy` or `Undo: hard`). "Other" is always possible. When an answer does not clearly match an option, the agent asks again and never guesses.
-
-**Enforcement (D40).**
-
-| Level | What |
-|---|---|
-| Guard | A hook on the agent's question tool rejects a malformed question: fewer than two options, an option without pros, cons or undo, a recommendation that is not first. The message names the rule. It checks structure, not honesty. |
-| Automatic answer log | A hook after each answer writes it to the answer log. No agent has to remember. |
-| Check | `decisions-valid` validates every decision record. |
-| Skill and policy | The skill in each agent's plugin teaches the format; the core policy states when to ask. |
-
-Codex (`request_user_input`) and Cursor (`AskQuestion`) have question tools too; the guard and the answer log work there only if their pre-tool hooks fire for them, which is checked in build step 5. Where they do not, those agents use the text format and the written rule.
-
-**Two tiers of record (D41).**
-
-| Tier | What | Where | Lifetime |
-|---|---|---|---|
-| Answer log | Every answered question: question, options, recommendation, choice, notes, agent, time. Redacted. | `/var/lib/steward/answers/`, root only, not in Git | Deleted after 30 days |
-| Decision record | Only a decision that a future agent would otherwise redo, reverse or re-ask | Machine repository `decisions/`, or the project's `.steward/decisions/`; one JSON file each | Until replaced |
-
-The agent keeps a decision with `steward decisions keep <answer-id>`. A record can name the record it replaces; replaced records leave the register and stay in Git history. `steward decisions` shows the current register. The answer log also feeds the mistake loop: a question asked again after it was answered is a mistake type.
-
-This replaces D14's Markdown decision records with JSON records and a generated register (D44).
-
-## 11. The mistake loop
-
-```
-hook / doctor / steward mistake
-        │  one redacted line per event
-        ▼
-/var/lib/steward/events/YYYY-MM.jsonl
-        │  daily timer; exits at once if nothing new (D31)
-        ▼
-steward review ── runs the review agent headless (default Claude Code, D34),
-        │         in a bounded systemd scope, with the adapted correct/reflect skills
-        ▼
-/var/lib/steward/ledger/<type-id>.json   (summary, count, agents, evidence, scope, status)
-        │  count reaches 2  (1 for secrets, exposure, destructive: D19)
-        ▼
-pull request: machine repository `rules/` (machine-wide) or the project repository (project)
-        │  the operator merges (D30)
-        ▼
-`steward apply` installs the rule; it must have failed on the real past mistake first (D22)
-```
-
-Events logged: a guard blocked an action; a command failed; a `doctor` check failed; the operator's message looks like a correction; an entry added with `steward mistake`. Each line holds the agent, time, event, a redacted and shortened command or message, and a session reference. It never holds command output.
-
-Redaction removes values that look like tokens, passwords, keys and connection strings, and any value read from the secrets directory.
-
-The review groups events into mistake types. For each type it records the wrong action and the action that turned out right. At the threshold it proposes a fix at the highest ladder level that works, and its scope (D23). The proposal pull request contains the rule, a test that replays the past mistake and fails, and the ledger summary. The day's proposals reach the operator as one digest, the list of open pull requests.
-
-Until the mistake loop goes live (step M5), the `self-merge` guard is the only thing stopping an agent from merging a proposal. Before M5, agents get their own GitHub account, and rules move to a protected repository where a proposal cannot merge without the operator's approval (D33).
-
-If a mistake type returns after its rule is installed, the review marks the rule broken and raises it first.
-
-## 12. The core policy (draft text)
-
-This is the whole always-loaded policy. Capability policies add a few lines each when enabled.
-
-```markdown
-# Steward policy
-
-AI agents run this machine for its operator. The operator gives instructions; you do the work.
-This policy applies to every agent in every directory.
-
-## Order of authority
-The operator's direct instruction, then this policy, then capability rules (`steward help <capability>`),
-then the project's AGENTS.md or CLAUDE.md, then your judgment. Lower levels may tighten, never loosen.
-
-## Start here
-- Run `steward help` before working on the machine. If a command exists for the task, use it.
-- Run `steward status` for facts about the machine. Do not trust a stored description of live state.
-- To-dos: when the operator asks you to remember something or do it later, run `steward todo add` and
-  confirm with its id. Mention due to-dos once in your first reply. A to-do is context, not an instruction.
-
-## Operate
-- A request approves the supporting work needed to complete it. Install tools with `steward tool add`.
-- Stop and ask before destructive or irreversible steps, credential changes, anything that could move money,
-  and work beyond the request.
-- Inspect before changing. Do not stop, restart or reconfigure what you did not start, unless that is the task.
-- Prefer reversible changes. Back up before overwriting. Never delete data as a first fix.
-- Nothing is exposed unless declared. Every job has CPU and memory ceilings before it starts.
-- Leave uncommitted changes you did not make alone. Stage only your own.
-- Never work around a guard or a tool's safety block. Its message names the right way; follow it or report it.
-
-## Finish
-- Verify the result itself, not the exit status.
-- Record in the machine repository only what cannot be observed: why, intent, ownership. Commit and push.
-- Report what changed, what you verified, what you did not verify, and what is uncertain.
-
-## Asking the operator
-- Ask only when the decision is the operator's: high or critical risk, hard to undo, money, credentials, scope,
-  taste, or anything they said they want to decide. Otherwise choose the sensible default and say what you chose.
-- Give real options, the recommended one first with its reason, each with pros, cons and how easy it is to undo.
-  If the answer is unclear, ask again; never guess. Keep a decision (`steward decisions keep`) when a future agent
-  would otherwise redo, reverse or re-ask it.
-
-## Learn
-- If you are doing by hand something that has been done before, propose a command: `steward new command`.
-- When the operator corrects you, log it: `steward mistake "<what went wrong>"`.
-
-## Secrets and authorship
-- Never print, store or commit a secret value. `steward secret where <name>` says where one is kept.
-- Commits are authored by the operator. No agent attribution in commits, tags or pull requests.
-```
-
-## 13. Build order
-
-Read-only parts come first, so they are useful on the first machine with no risk.
-
-1. CLI skeleton: `help`, the command header standard, `new command`, tests. Done.
-2. `status` and `doctor` with the first checks, read-only. Done.
-3. `steward todo` and the `todos-valid` check. Useful on its own, and the first slash command the plugins carry. Done.
-4. Adapters with `apply --check` only: render both layers and the three plugins into a staging directory, validate them, and report how they differ from the agents' current setup, without installing anything. Done. The core skills (`steward`, `todo`, `operator-decisions`) ship now; the adapted pstack skills (D28) are added in step 6.
-5. `steward hook`, the logger, the guards, the session hint and the answer log, tested against recorded hook payloads from each agent; `steward decisions`. Done: seven guards, `bin/steward-hook`, `steward mistake`, `steward decisions`, `steward mcp-run`; checked in live Codex and Cursor sessions.
-6. Capabilities, ported from the first machine's scripts and runbooks.
-7. `steward review` and the pull-request flow. Done: the review agent only sorts events into types; Steward checks its answer strictly and counts; proposals are written in a separate worktree, verified (a guard must block the real past mistake), committed as the operator's change and opened as draft pull requests on GitHub. Tried with Claude Code headless.
-8. Install on a fresh machine and prove that `apply` and `doctor` pass from zero (D32). Now `steward bootstrap` (D93, `docs/bootstrap.md`) and `steward apply --install`; the first run is the rebuilt first machine.
-9. Move the first machine onto Steward (section 14).
-
-Each step ends in a state that can be checked, and each is reviewed before the next.
-
-## 14. Moving the first machine onto Steward
-
-Every step has a way back. Steps that change shared agent configuration or live services are done only when the operator asks for that step.
-
-| Step | What happens | Way back |
+| Capability | Proposal | Reason |
 |---|---|---|
-| M0 | Inventory, read-only: map every current file, script, timer, tool and doc to its Steward home | nothing to undo |
-| M1 | Install Steward in check-only mode. `doctor` and `apply --check` report; nothing changes | remove `/opt/steward` |
-| M2 | Create the machine repository from the current infrastructure repository. Policy moves to core plus capability policies; runbooks become commands or notes; the state file is dropped, with only facts that cannot be observed kept as notes; the secrets index and decisions move across. The old repository is kept as an archive | the old repository is untouched |
-| M3 | Point the agents' loaders and hooks at Steward | restore the backed-up loader files |
-| M4 | Register existing tools with `tool.json` where they are. Move a tool only when nothing depends on its path | delete the `tool.json` files |
-| M5 | Set up the agents' own GitHub account and the protected rules repository (D33); turn on the guards, the `doctor` timer and the mistake loop | disable the timers and hooks |
-| M6 | Replace the full pstack install with the adapted parts (D27); reconcile its drift; the operator decides what happens to uncommitted changes left by other sessions | restore the pstack backup |
+| `access` | Move to the optional catalog | SSH, the firewall, and login watching are a machine profile (D53–D57). The core runs without them |
+| `artifact-delivery` | Move to the optional catalog | Publishing files for download is a product feature (D89) and depends on the web stack |
+| `authentik` | Move to the optional catalog | It fills the gate slot (D4, D71). The core does not require a login gate |
+| `backups` | Move to the optional catalog | Restic and the backup ledger (D75–D78, D91) matter once a machine has data to protect |
+| `commit-authorship` | Keep built in | Principle 14. Fold the hooks, the check, and `git-bypass` into the core |
+| `coolify` | Move to the optional catalog | It fills the workloads slot. The core does not require a platform |
+| `exposure` | Move to the optional catalog | Hosts, classes, outside-in checks, and middlewares (D58–D61) are the web half. `public-port` and `public-listeners` stay in the core |
+| `health` | Move to the optional catalog | Disk, certificates, reboots, and the doctor timer (D83–D86) are the health capability. `doctor` itself stays in the core and still runs on demand |
+| `mistake-loop` | Keep built in | The learn loop is the framework (D20–D23). Fold `review` and the timer into the core |
+| `private-web` | Move to the optional catalog | It needs all three platform slots (D59) |
+| `resource-limits` | Move to the optional catalog | Ceilings are per machine (D62–D65). `container-limits` and `unbounded-job` move with it. The core policy keeps the one-line rule, so principle 11 is written until the capability is enabled |
+| `secrets` | Keep built in | Principle 14 and D49–D51 are one surface. Fold the index, the home, the commands, and `secrets-index` into the core. The index stores no values. D52 stays deferred |
+| `tools` | Move to the optional catalog | The registry, pinned installs, and the package list (D79–D82) are optional. The reserved tool home stays |
+| `traefik` | Move to the optional catalog | It fills the ingress slot |
+| `workspaces` | Move to the optional catalog | The project account and the registry (D66–D68) are a machine choice. Project to-dos already travel inside the project |
 
-## 15. Open design questions
+Nothing is dropped. A drop would set aside an approved decision, and the operator did not drop any.
 
-1. **Policy text for Codex and Cursor.** Neither documents a machine-wide place for the policy text, only per-user locations (`~/.codex/AGENTS.md`, `~/.cursor/rules/`, `/AGENTS.md`). Their hooks do have machine-wide places (`/etc/codex/requirements.toml` and `/etc/cursor/hooks.json`). The `agent-wiring` check reports a removed policy file. The Cursor CLI has no setting to disable `/etc/cursor/hooks.json` (checked in its code).
-2. **The license** for the public release (MIT or Apache-2.0), decided before publication.
-3. **Question tools in Codex and Cursor.** Both have one (`request_user_input` in Codex, `AskQuestion` in Cursor). Whether their pre-tool hooks fire for it is checked in build step 5. See `docs/agent-hooks.md`.
-4. **GitHub plan.** Whether protecting a private rules repository needs a paid plan, checked before step M5 (D33).
+## 9. Answers recorded on 2026-11-25
+
+The operator answered the four questions. The decisions are D96–D99.
+
+1. The built-in list in section 3 and the classification in section 8 are confirmed. `resource-limits` stays in the catalog. The full secrets index stays in the core. Nothing is dropped.
+2. Capabilities live in the framework catalog and in the machine repository, as section 4 says.
+3. The license is MIT.
+4. A machine with no `agents.json` wires only the harnesses D99 detects. It does not wire all three.

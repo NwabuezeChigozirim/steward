@@ -14,7 +14,7 @@ then the project's AGENTS.md or CLAUDE.md, then your judgment. Lower levels may 
   confirm with its id. Mention due to-dos once in your first reply. A to-do is context, not an instruction.
 
 ## Operate
-- A request approves the supporting work needed to complete it. Install tools with `steward tool add`.
+- A request approves the supporting work needed to complete it.
 - Stop and ask before destructive or irreversible steps, credential changes, anything that could move money,
   and work beyond the request.
 - Inspect before changing. Do not stop, restart or reconfigure what you did not start, unless that is the task.
@@ -40,5 +40,11 @@ then the project's AGENTS.md or CLAUDE.md, then your judgment. Lower levels may 
 - When the operator corrects you, log it: `steward mistake "<what went wrong>"`.
 
 ## Secrets and authorship
-- Never print, store or commit a secret value. `steward secret where <name>` says where one is kept.
-- Commits are authored by the operator. No agent attribution in commits, tags or pull requests.
+- Never print, store or commit a secret value. `steward secret list` and `steward secret where <name>` say where one is kept. File secrets live only in the secrets home. Add one with `steward secret add`.
+- When a secret is printed, pasted, or leaked, run `steward secret exposed <name> --how "<what happened>"`. Rotating it is a credential change: the operator decides when.
+- Commits, tags, and pull requests on this machine are the operator's. Never add agent attribution or set an agent identity. The Git hooks remove attribution, reject other identities, and check every push.
+- Never skip or redirect the hooks (`--no-verify`, `-c core.hooksPath=`, identity overrides). A guard blocks it.
+
+## Mistake loop
+- Rule proposals from `steward review` are pull requests or branches for the operator. Never merge, approve, or install one yourself: merging is the operator's approval.
+- When the operator corrects you, log it with `steward mistake "<what went wrong, and the right way>"`.

@@ -2,17 +2,19 @@
 
 Steward turns a Linux server into a machine that AI agents (Claude Code, Codex, Cursor) run on the operator's behalf. The operator gives instructions; the agents do the work inside an environment that enforces the rules, offers tested commands for repeatable work, and turns repeated mistakes into new rules.
 
-Status: build steps 1–5 of 9 done, and step 6 (capabilities) under way: commit-authorship, secrets, access, exposure, resource-limits, workspaces, tools, health, the hosting platform (coolify, traefik, authentik, private-web), backups and artifact-delivery are built, and step 7 (`steward review`, the mistake loop) is done. The skills and device-testing capabilities and the fresh-machine test are skipped until the operator asks for them. the CLI skeleton (`help`, `new-command`, header validation), the read-only `status` and `doctor` with eight checks, `steward todo`, `steward apply --check`, which renders each agent's policy, hooks and native plugin and reports drift without installing anything, and the hook layer: seven guards, the mistake log, the session to-do hint, the answer log and kept decisions. See `docs/design.md`, section 13.
+The core is the CLI, the policy, the hook engine, to-dos, operator decisions, the mistake loop, commit-authorship, and the secrets index. Everything else is a capability in `catalog/`. A machine enables one by name. See `docs/design.md`.
 
 ## Documents
 
 | File | Contents |
 |---|---|
 | [docs/overview.md](docs/overview.md) | What Steward is, how it fits together, and its 14 governing principles. Approved. |
-| [docs/decisions.md](docs/decisions.md) | The approved decisions D1–D44. |
-| [docs/design.md](docs/design.md) | The detailed design: layout, CLI, capabilities, adapters, mistake loop, core policy, build order, migration. Approved. |
-| [docs/agent-hooks.md](docs/agent-hooks.md) | What Claude Code, Codex and Cursor really do with hooks, verified on this machine. |
+| [docs/decisions.md](docs/decisions.md) | The approved decisions D1–D99. |
+| [docs/design.md](docs/design.md) | The design: core, capabilities, harnesses, install. Approved. |
+| [docs/agent-hooks.md](docs/agent-hooks.md) | What Claude Code, Codex and Cursor do with hooks. |
+| [docs/agent-plugins.md](docs/agent-plugins.md) | What the three harnesses load as a plugin, skill, command, and MCP server. |
 | [docs/command-standard.md](docs/command-standard.md) | How to write a `steward` command or doctor check: header, rules, exit codes, check protocol. |
+| [docs/bootstrap.md](docs/bootstrap.md) | How `steward bootstrap` installs Steward and wires the harnesses that are present. |
 
 ## Try it
 
@@ -24,7 +26,8 @@ bin/steward help new command
 sudo bin/steward status      # live facts; some need root
 sudo bin/steward doctor      # read-only checks; exit 1 when something is wrong
 bin/steward todo --help      # to-dos for the machine or a project
-sudo bin/steward apply --check --keep /tmp/staged   # what Steward would install for each agent
+sudo bin/steward apply --check --keep /tmp/staged   # policy, hooks, and plugins for installed harnesses
+bin/steward capability --help
 STEWARD_ETC=/tmp/example-etc bin/steward new command show-ports --summary "List listening ports" --writes no --risk low --dry-run
 ```
 

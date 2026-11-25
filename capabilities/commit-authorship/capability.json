@@ -1,7 +1,0 @@
-{
-  "_note": "Commits, tags and pushes on this machine are the operator's: attribution removed, identity enforced (D45-D47).",
-  "name": "commit-authorship",
-  "summary": "Every commit is the operator's: attribution removed, identity enforced, pushes checked",
-  "requires": [],
-  "settings": ["identity"]
-}

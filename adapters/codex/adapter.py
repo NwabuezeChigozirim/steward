@@ -43,6 +43,37 @@ def command_skill(command: dict) -> str:
             "and show the operator its output. If it fails, show the error and what it says to do.\n")
 
 
+def codex_manifest(context: Context) -> dict:
+    """The manifest plugin-creator requires at .codex-plugin/plugin.json.
+
+    Contact addresses and asset paths stay out: the skill forbids references to files that do not exist.
+    The license is MIT, the same license as the framework (D98).
+    """
+    manifest = {
+        "name": "steward",
+        "version": context.version,
+        "description": "Work on a Steward machine: skills for its commands. Generated; do not edit.",
+        "author": {"name": "Steward"},
+        "license": "MIT",
+        "skills": "./skills/",
+        "interface": {
+            "displayName": "Steward",
+            "shortDescription": "Skills for working on a Steward machine",
+            "developerName": "Steward",
+            "category": "Productivity",
+            "capabilities": ["Read"],
+            "defaultPrompt": [
+                "Run steward help and use the command that fits.",
+                "Show open to-dos with steward todo list.",
+                "Run steward doctor and report what it finds.",
+            ],
+        },
+    }
+    if context.mcp:
+        manifest["mcpServers"] = "./mcp.json"
+    return manifest
+
+
 def render(context: Context) -> list[Artifact]:
     home = context.admin_home
     artifacts = [
@@ -63,14 +94,27 @@ def render(context: Context) -> list[Artifact]:
             "version": context.version,
             "description": "Work on a Steward machine: skills for its commands. Generated; do not edit.",
             "author": {"name": "Steward"},
+            "license": "MIT",
+            "skills": "./skills/",
         })),
+        Artifact(AGENT, "experience", f"{PLUGIN}/.codex-plugin/plugin.json", None, dumps(codex_manifest(context))),
     ]
     for name, text in context.skills.items():
         artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/skills/{name}/SKILL.md", None, text))
     for command in context.slash_commands:
+        # Codex has no slash commands, so each one becomes a skill. The core commands todo,
+        # doctor, and status keep their existing skill when one is already there.
         if command["name"] not in context.skills:
-            artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/skills/{command['name']}/SKILL.md", None,
-                                      command_skill(command)))
+            skill_name = command["name"]
+        elif command["name"] not in {"todo", "doctor", "status"}:
+            skill_name = f"{command['name']}-command"
+        else:
+            continue
+        artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/skills/{skill_name}/SKILL.md", None,
+                                  command_skill({**command, "name": skill_name})))
+    for subagent in context.subagents:
+        artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/agents/{subagent['name']}.md", None,
+                                  subagent["text"]))
     if context.mcp:
         artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/mcp.json", None, dumps({
             "$schema": f"{SCHEMA}/mcp.schema.json",
@@ -91,6 +135,18 @@ def validate(root: Path) -> list[tuple[str, str, str]]:
             if not (root / MARKETPLACE / entry["source"]["path"] / "plugin.json").is_file():
                 problems.append((f"{MARKETPLACE}/.agents/plugins/marketplace.json",
                                  f"plugin path {entry['source']['path']} has no plugin.json", "problem"))
+        overlay = read_staged_json(root, f"{PLUGIN}/.codex-plugin/plugin.json")
+        if overlay.get("name") != "steward":
+            problems.append((f"{PLUGIN}/.codex-plugin/plugin.json", "name must be steward", "problem"))
+        if overlay.get("skills") != "./skills/":
+            problems.append((f"{PLUGIN}/.codex-plugin/plugin.json", "skills must be ./skills/", "problem"))
+        prompts = overlay.get("interface", {}).get("defaultPrompt", [])
+        if not isinstance(prompts, list) or len(prompts) > 3 or any(not isinstance(p, str) or len(p) > 128 for p in prompts):
+            problems.append((f"{PLUGIN}/.codex-plugin/plugin.json",
+                             "defaultPrompt allows at most 3 strings of 128 characters", "problem"))
+        mcp_path = overlay.get("mcpServers")
+        if isinstance(mcp_path, str) and not (root / PLUGIN / mcp_path.removeprefix("./")).is_file():
+            problems.append((f"{PLUGIN}/.codex-plugin/plugin.json", f"{mcp_path} is not in the plugin", "problem"))
     except (ValueError, KeyError, TypeError) as error:
         problems.append((PLUGIN, f"invalid plugin structure: {error}", "problem"))
     if not any((root / PLUGIN / "skills").glob("*/SKILL.md")):

@@ -6,7 +6,7 @@ import unittest
 from helpers import ROOT, Machine
 
 TODAY = {"STEWARD_TODAY": "2026-11-23", "STEWARD_AGENT": "codex"}
-INSTALL = ROOT / "capabilities" / "secrets" / "install"
+INSTALL = ROOT / "core" / "install" / "secrets"
 
 
 class SecretsCase(unittest.TestCase):

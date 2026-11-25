@@ -1,6 +1,8 @@
 # Decisions
 
-The operator approved these decisions on 2026-11-23. D33–D35 settle the design's open questions and narrow D15 and D30. D36–D39 add native agent plugins and to-dos. D40–D44 add the operator-decision standard. D45 onward come from the capability reviews. They are the basis for the design in `design.md`, which the operator approved on 2026-11-23. Change one only with the operator's approval, and record the change here.
+The operator approved D1–D95. D33–D35 settle the design's open questions and narrow D15 and D30. D36–D39 add native agent plugins and to-dos. D40–D44 add the operator-decision standard. D45–D91 come from the capability reviews. D92–D95 come from the rebuild. They are the basis for the design the operator approved on 2026-11-23. Change one only with the operator's approval, and record the change here.
+
+The operator approved D96–D99 on 2026-11-25. They narrow D4 and D93. D92, D94, and D95 stay as approved. `design.md` is the target those decisions produce.
 
 "Operator" is the person who gives the agents their instructions. "Machine" is a server that Steward runs on.
 
@@ -228,3 +230,16 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | D93 | `steward bootstrap` turns a fresh Ubuntu 24.04 into a Steward machine in re-runnable steps: base system and SSH hardening, Docker with containers bound to the loopback address by default, Tailscale, Coolify at a pinned version with its admin ports private, Authentik as the login gate with MFA, the three agents pinned, then Steward itself; it ends when `steward doctor` passes. The operator does every sign-in (device codes). It is built before the wipe and first runs on the rebuilt machine. |
 | D94 | On the rebuilt machine the agents still run as root; a dedicated agent account stays a parked to-do. The same hostnames and the same platform (Coolify, Traefik, Authentik) are used. |
 | D95 | Each machine's own settings repository is a private GitHub repository, so a machine's settings survive a wipe and rule proposals become real pull requests. |
+
+## M. Lean core (operator, 2026-11-25)
+
+D96 replaces the sentence in D4 that the core requires a workload platform, a web entry point, and a login gate. The core is the machinery every machine runs. A platform is a capability a machine enables. Slots stay, and a machine still enables at most one capability per slot, so a different platform still plugs in without a fork.
+
+D96 also replaces the bootstrap sequence in D93. `steward bootstrap` installs Steward and wires the harnesses that are on the machine. Base packages, SSH hardening, Docker, Tailscale, Coolify, and Authentik stay specified as the capabilities that own them, and they run when that capability is enabled. D92, D94, and D95 are unchanged: the first machine is still rebuilt from Git and its secrets, agents still run as root, and that machine still uses Coolify, Traefik, and Authentik by enabling those capabilities.
+
+| # | Decision |
+|---|---|
+| D96 | The core is the CLI (`help`, `status`, `doctor`, `apply`, `bootstrap`, `todo`, `decisions`, `mistake`, `review`, `hook`, `mcp-run`, `new command`, `capability`, `secret`), `core/policy.md`, the hook engine, the guards `destructive`, `secret-output`, `attribution`, `git-bypass`, `public-port`, `self-merge`, `todo-files`, and `decision-format`, the core checks (including `public-listeners`, `secrets-index`, and `commit-authorship`), the machine-repository layout, to-dos, operator decisions, the mistake loop, the harness generator, and one fresh-machine install. Commit-authorship, the mistake loop, and the full secrets index (`list`, `where`, `add`, `exposed`, `rotated`, `retire`, the secrets home, and `secrets-index`) are built in. These move to the optional catalog and are not dropped: `access`, `artifact-delivery`, `authentik`, `backups`, `coolify`, `exposure`, `health`, `private-web`, `resource-limits`, `tools`, `traefik`, `workspaces`. `doctor` stays in the core. `machine.json` keeps `name` and `capabilities`; `role` is optional. |
+| D97 | General capabilities live in the framework at `catalog/<name>`. Machine-specific capabilities live in the machine repository at `capabilities/<name>`. `steward capability enable` records the name and does not copy the folder. The loader, guard discovery, check discovery, command discovery, and the generator read both places. A name in both places is an error. |
+| D98 | The framework is MIT. The generated Claude Code plugin sets `"license": "MIT"` and includes a README of at least 40 words. |
+| D99 | When `agents.json` is absent, `steward apply` wires only harnesses it can see: Claude Code when `~/.claude` exists, Codex when `~/.codex` exists, Cursor when `~/.cursor` exists or `cursor-agent` or `cursor` is on `PATH`. It does not wire all three. `agent-wiring` fails when a harness is installed and not wired. |

@@ -231,7 +231,7 @@ class GateTest(PlatformCase):
 
 class ManifestTest(unittest.TestCase):
     def test_private_web_requires_the_platform(self):
-        root = Path(__file__).resolve().parents[1] / "capabilities"
+        root = Path(__file__).resolve().parents[1] / "catalog"
         manifest = json.loads((root / "private-web" / "capability.json").read_text())
         self.assertEqual(manifest["requires"], ["coolify", "traefik", "authentik"])
         for name in CAPABILITIES:

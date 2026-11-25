@@ -9,8 +9,8 @@ from helpers import ROOT, Machine
 
 from steward import guards, hookio
 
-INSTALL = ROOT / "capabilities" / "commit-authorship" / "install"
-UNINSTALL = ROOT / "capabilities" / "commit-authorship" / "uninstall"
+INSTALL = ROOT / "core" / "install" / "commit-authorship"
+UNINSTALL = ROOT / "core" / "install" / "commit-authorship-uninstall"
 IDENTITY = {"name": "Test Operator", "email": "operator@example.com", "other_emails": ["op@example.org"]}
 
 
@@ -202,25 +202,16 @@ class CapabilityCommandTest(AuthorshipCase):
     def steward(self, *args):
         return self.run_cmd([str(ROOT / "bin" / "steward"), *args])
 
-    def test_list_enable_disable(self):
+    def test_authorship_is_core_not_a_capability(self):
         listing = self.steward("capability", "list")
-        self.assertIn("off  commit-authorship", listing.stdout)
-        dry = self.steward("capability", "enable", "commit-authorship", "--dry-run")
-        self.assertEqual(dry.returncode, 0, dry.stderr)
-        self.assertEqual(json.loads((self.machine.etc / "machine.json").read_text())["capabilities"], [])
-        enabled = self.steward("capability", "enable", "commit-authorship")
-        self.assertEqual(enabled.returncode, 0, enabled.stderr)
-        self.assertEqual(json.loads((self.machine.etc / "machine.json").read_text())["capabilities"],
-                         ["commit-authorship"])
+        self.assertNotIn("commit-authorship", listing.stdout)
+        self.assertEqual(self.steward("capability", "enable", "commit-authorship").returncode, 2)
         self.assertIn("git-bypass", self.steward("help").stdout)
-        disabled = self.steward("capability", "disable", "commit-authorship")
-        self.assertEqual(disabled.returncode, 0, disabled.stderr)
-        self.assertNotIn("git-bypass", self.steward("help").stdout)
 
     def test_unknown_and_unset_machine(self):
         self.assertEqual(self.steward("capability", "enable", "nope").returncode, 2)
         (self.machine.etc / "machine.json").unlink()
-        self.assertEqual(self.steward("capability", "enable", "commit-authorship").returncode, 3)
+        self.assertEqual(self.steward("capability", "enable", "health").returncode, 3)
 
 
 if __name__ == "__main__":

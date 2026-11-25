@@ -40,6 +40,11 @@ for artifact in artifacts:
         failed = True
         finding(artifact.target, f"{state}{': ' + detail if detail else ''} ({artifact.agent})",
                 "Run steward apply --check for details; steward apply installs it once installing is built")
+for name in agents.detected():
+    if name not in config.agents:
+        failed = True
+        finding(name, "this harness is installed and Steward has not wired it",
+                f"Add {name} to agents.json and run steward apply")
 for agent in config.agents:
     installed, where = render.load_adapter(agent).installed(context.admin_home)
     if not installed and "unreadable" not in where:

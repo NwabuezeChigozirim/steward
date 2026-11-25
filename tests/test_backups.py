@@ -193,7 +193,7 @@ class ResticTest(BackupCase):
 
 class ManifestTest(unittest.TestCase):
     def test_uninstall_dry_run(self):
-        root = Path(__file__).resolve().parents[1] / "capabilities" / "backups"
+        root = Path(__file__).resolve().parents[1] / "catalog" / "backups"
         result = subprocess.run([str(root / "uninstall"), "--dry-run"], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
 

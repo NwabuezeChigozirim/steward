@@ -209,8 +209,8 @@ class GuardUnitTest(unittest.TestCase):
 
     def test_all_core_guards_valid(self):
         self.assertEqual({n: g.problems for n, g in self.loaded.items() if g.problems}, {})
-        self.assertEqual(set(self.loaded), {"attribution", "decision-format", "destructive", "public-port",
-                                            "secret-output", "self-merge", "todo-files"})
+        self.assertEqual(set(self.loaded), {"attribution", "decision-format", "destructive", "git-bypass",
+                                            "public-port", "secret-output", "self-merge", "todo-files"})
 
     def test_secret_output(self):
         for blocked in ("docker inspect web", "sudo docker inspect web", "printenv", "env", "cat /root/.codex/auth.json",

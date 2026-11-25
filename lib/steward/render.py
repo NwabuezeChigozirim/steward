@@ -12,7 +12,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from steward import VERSION, agents, paths
+from steward import VERSION, agents, commands, paths
 from steward.config import ConfigError, read_object
 
 POLICY_TARGET = "/var/lib/steward/AGENTS.md"
@@ -36,6 +36,7 @@ class Context:
     skills: dict[str, str]
     slash_commands: list[dict]
     mcp: list[agents.McpServer]
+    subagents: list[dict]
     admin_home: Path
     version: str = VERSION
 
@@ -46,14 +47,29 @@ class Context:
 def build_context(config: agents.AgentsConfig) -> Context:
     root = paths.framework_root()
     policy = (root / "core" / "policy.md").read_text(encoding="utf-8")
-    for name in sorted(paths.enabled_capabilities()):
-        fragment = root / "capabilities" / name / "policy.md"
+    for _name, capability in paths.enabled_capability_dirs():
+        fragment = capability / "policy.md"
         if fragment.is_file():
             policy += "\n" + fragment.read_text(encoding="utf-8")
     skills = {name: (root / "core" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
               for name in config.skills}
+    slash = agents.slash_commands()
+    subagents = []
+    for capability_name, capability in paths.enabled_capability_dirs():
+        skill_root = capability / "skills"
+        if skill_root.is_dir():
+            for folder in sorted(path for path in skill_root.iterdir() if (path / "SKILL.md").is_file()):
+                skills.setdefault(folder.name, (folder / "SKILL.md").read_text(encoding="utf-8"))
+        for entry in commands.discover([(capability_name, capability / "commands")]):
+            if entry.valid and entry.name not in {item["name"] for item in slash}:
+                slash.append({"name": entry.name, "summary": entry.summary,
+                              "run": f"steward {entry.name}", "arguments": ""})
+        agent_dir = capability / "agents"
+        if agent_dir.is_dir():
+            for path in sorted(agent_dir.glob("*.md")):
+                subagents.append({"name": path.stem, "text": path.read_text(encoding="utf-8")})
     return Context(steward_bin=str(root / "bin" / "steward"), policy_target=POLICY_TARGET, policy_text=policy,
-                   skills=skills, slash_commands=agents.slash_commands(), mcp=config.mcp,
+                   skills=skills, slash_commands=slash, mcp=config.mcp, subagents=subagents,
                    admin_home=paths.admin_home())
 
 
