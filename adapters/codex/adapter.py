@@ -118,9 +118,15 @@ def render(context: Context) -> list[Artifact]:
     if context.mcp:
         artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/mcp.json", None, dumps({
             "$schema": f"{SCHEMA}/mcp.schema.json",
-            "mcpServers": {s.name: {"type": "stdio", "command": context.steward_bin, "args": ["mcp-run", s.name]}
-                           for s in context.mcp}})))
+            "mcpServers": {server.name: _mcp_entry(server, context) for server in context.mcp}})))
     return artifacts
+
+
+def _mcp_entry(server, context) -> dict:
+    if server.http:
+        return {"type": "streamable-http", "url": server.url,
+                "http_headers_helper": f"{context.steward_bin} mcp-headers {server.name}"}
+    return {"type": "stdio", "command": context.steward_bin, "args": ["mcp-run", server.name]}
 
 
 def validate(root: Path) -> list[tuple[str, str, str]]:

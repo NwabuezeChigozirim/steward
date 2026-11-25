@@ -1,17 +1,10 @@
 #!/usr/bin/env python3
-"""Uninstall: removes Steward's timers for this capability if any; the platform itself is left as it is."""
-import os
-import subprocess
+"""Remove the coolify MCP entry from agents.json. The Coolify platform stays as it is.
+Usage: uninstall [--dry-run]"""
 import sys
 from pathlib import Path
 
-UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
-names = ["steward-access-log.timer", "steward-access-log.service"] if Path(__file__).parent.name == "traefik" else []
-if "--dry-run" in sys.argv[1:]:
-    print("Would remove " + (", ".join(names) or "nothing") + "; the platform stays as it is")
-    sys.exit(0)
-if names:
-    subprocess.run(["systemctl", "disable", "--now", names[0]], capture_output=True)
-    for name in names:
-        (UNITS / name).unlink(missing_ok=True)
-print("Left the platform as it is.")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward.coolify import remove_mcp_entry  # noqa: E402
+
+sys.exit(remove_mcp_entry("--dry-run" in sys.argv[1:]))

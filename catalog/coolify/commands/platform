@@ -5,6 +5,7 @@
 # @risk     critical
 #
 # Usage: steward platform status
+#        steward platform ready
 #        steward platform auto-update off --operator-approved "<what they said>" [--dry-run]
 #        steward platform update coolify --to VERSION --operator-approved "<what they said>" [--dry-run]
 #
@@ -12,12 +13,13 @@
 # database, runs Coolify's own upgrade script for that exact version, checks
 # the API reports it, and records the new pin. Traefik and Authentik are
 # updated through their Compose definitions; status shows any drift.
+# ready repeats the install's operator steps and exits 3 while any remain.
 import json
 import subprocess
 import sys
 import time
 
-from steward import EXIT_FAILED, EXIT_USAGE, events, paths, todos
+from steward import EXIT_FAILED, EXIT_USAGE, coolify, events, paths, todos
 from steward import platform as pf
 from steward.config import ConfigError
 
@@ -30,6 +32,8 @@ def main(args: list[str]) -> int:
     dry_run = "--dry-run" in args
     try:
         config = pf.settings()
+        if words == ["ready"]:
+            return coolify.ready()
         if words == ["status"]:
             running = pf.running_versions(config)
             for component in pf.COMPONENTS:

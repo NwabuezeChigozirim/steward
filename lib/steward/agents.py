@@ -3,8 +3,10 @@
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
+import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,10 +27,17 @@ SIGNED_OUT_MARKERS = ("not logged in", "not authenticated", "logged out")
 
 @dataclass
 class McpServer:
+    """A local command, or an HTTP server (url + secret_env for the bearer). Not both."""
+
     name: str
-    command: str
+    command: str = ""
     args: list[str] = field(default_factory=list)
     secret_env: dict[str, str] = field(default_factory=dict)
+    url: str = ""
+
+    @property
+    def http(self) -> bool:
+        return bool(self.url)
 
 
 @dataclass
@@ -57,32 +66,107 @@ def _list_of_names(path: Path, data: dict, key: str, allowed: list[str] | tuple[
     return value
 
 
+def valid_http_mcp_url(url: str) -> bool:
+    """HTTPS, or HTTP on loopback only. The path ends in /mcp. No userinfo, query, or fragment."""
+    if not isinstance(url, str) or not url or any(character.isspace() for character in url):
+        return False
+    parsed = urllib.parse.urlparse(url)
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return False
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme == "http":
+        if host not in {"127.0.0.1", "localhost", "::1"}:
+            return False
+    elif parsed.scheme != "https" or not host:
+        return False
+    path = parsed.path.rstrip("/") or "/"
+    return path == "/mcp" or path.endswith("/mcp")
+
+
+def _secret_env(where: str, settings: dict) -> dict[str, str]:
+    secret_env = settings.get("secret_env", {})
+    if not isinstance(secret_env, dict) or not all(
+            isinstance(key, str) and ENV_NAME.match(key) and isinstance(value, str) and value and "/" not in value
+            for key, value in secret_env.items()):
+        raise ConfigError(f"{where}: secret_env maps VARIABLE_NAMES to file names in the secrets directory")
+    return secret_env
+
+
 def _mcp(path: Path, value) -> list[McpServer]:
     if not isinstance(value, dict):
         raise ConfigError(f"{path}: mcp must be an object of server name to settings")
     servers = []
+    allowed = {"command", "args", "secret_env", "url"}
     for name, settings in sorted(value.items()):
         where = f"{path}: mcp.{name}"
         if not NAME.match(name):
             raise ConfigError(f"{where}: server names are lowercase words joined by hyphens")
-        if not isinstance(settings, dict) or "command" not in settings:
-            raise ConfigError(f"{where}: must be an object with a command")
-        unknown = sorted(set(settings) - {"command", "args", "secret_env"})
+        if not isinstance(settings, dict):
+            raise ConfigError(f"{where}: must be an object")
+        unknown = sorted(set(settings) - allowed)
         if unknown:
             raise ConfigError(f"{where}: unknown keys: {', '.join(unknown)}")
+        has_command = "command" in settings
+        has_url = "url" in settings
+        if has_command == has_url:
+            raise ConfigError(f"{where}: set command for a local server, or url for an HTTP server, not both")
+        secret_env = _secret_env(where, settings)
+        if has_url:
+            if "args" in settings:
+                raise ConfigError(f"{where}: an HTTP server does not take args")
+            url = settings["url"]
+            if not valid_http_mcp_url(url):
+                raise ConfigError(f"{where}: url must be https://<host>/mcp, or http://loopback/mcp")
+            if len(secret_env) != 1:
+                raise ConfigError(f"{where}: secret_env must name the one bearer file")
+            servers.append(McpServer(name, "", [], secret_env, url))
+            continue
         command = settings["command"]
         if not isinstance(command, str) or not command.startswith("/"):
             raise ConfigError(f"{where}: command must be an absolute path")
         args = settings.get("args", [])
-        if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        if not isinstance(args, list) or not all(isinstance(item, str) for item in args):
             raise ConfigError(f"{where}: args must be a list of text")
-        secret_env = settings.get("secret_env", {})
-        if not isinstance(secret_env, dict) or not all(
-                isinstance(k, str) and ENV_NAME.match(k) and isinstance(v, str) and v and "/" not in v
-                for k, v in secret_env.items()):
-            raise ConfigError(f"{where}: secret_env maps VARIABLE_NAMES to file names in the secrets directory")
-        servers.append(McpServer(name, command, args, secret_env))
+        servers.append(McpServer(name, command, args, secret_env, ""))
     return servers
+
+
+def bearer_files() -> list[tuple[str, Path]]:
+    """HTTP MCP bearers as (VARIABLE, secrets-home path). Empty when agents.json cannot be read."""
+    try:
+        servers = load().mcp
+    except ConfigError:
+        return []
+    found = []
+    root = paths.secrets_root()
+    for server in servers:
+        if not server.http or len(server.secret_env) != 1:
+            continue
+        variable, filename = next(iter(server.secret_env.items()))
+        found.append((variable, root / filename))
+    return found
+
+
+def claude_bearer_exports() -> list[str]:
+    """Shell lines that export each bearer from its file. The value is not written into the line."""
+    lines = []
+    for variable, path in bearer_files():
+        if path.is_file():
+            lines.append(f"export {variable}=\"$(tr -d '\\n' < {shlex.quote(str(path))})\"\n")
+    return lines
+
+
+def bearer_values() -> dict[str, str]:
+    """Bearer values for a harness that injects session env. Callers must not log the result."""
+    values = {}
+    for variable, path in bearer_files():
+        try:
+            text = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if text:
+            values[variable] = text
+    return values
 
 
 def _cli_env() -> dict[str, str]:

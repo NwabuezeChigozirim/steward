@@ -2,53 +2,53 @@
 # @check    coolify-admin
 # @summary  Coolify is pinned, never updates itself, has 2FA, and exposes no raw admin port
 #
-# The running Coolify and proxy versions match their pins; auto-update is off;
-# every Coolify user has two-factor login; the Coolify container publishes no
-# port on a public address (its dashboard is reached through its gated host).
+# The running Coolify version matches its pin and auto-update is off. Every account
+# has two-factor login. Allowed IPs are localhost and the tailnet. The Coolify
+# container publishes no port on a public address. Findings name the install steps.
 import sys
 
-from steward import live, paths
+from steward import coolify
 from steward import platform as pf
-from steward.checks import finding, skip
+from steward.checks import finding
 from steward.config import ConfigError
 
 try:
     config = pf.settings()
-    live.run(["docker", "ps", "-q"])
+    state = coolify.collect_state(config)
 except ConfigError as error:
-    finding(str(paths.config_file("platform")), str(error), "Fix the file")
+    finding("config/platform.json", str(error), "Fix the file")
     sys.exit(1)
-except live.Unavailable as error:
-    skip(str(error))
+admin_subjects = {"coolify", "coolify database", "coolify admin", "coolify 2FA", "coolify allowed IPs"}
 failed = False
-running = pf.running_versions(config)
-for component in ("coolify", "traefik"):
-    pin = config["pins"].get(component)
-    if not pin:
-        failed = True
-        finding(component, f"is not pinned (running {running[component]})", "Add it to pins in config/platform.json")
-    elif running[component] != pin:
-        failed = True
-        finding(component, f"runs {running[component]} but is pinned to {pin}",
-                "Update on purpose with steward platform update, or correct the pin")
-try:
-    rows = pf.psql(config["coolify_db"], "select is_auto_update_enabled from instance_settings")
-    if rows and rows[0][0] == "t":
-        failed = True
-        finding("coolify", "updates itself automatically",
-                'Ask the operator, then: steward platform auto-update off --operator-approved "..."')
-    users = pf.psql(config["coolify_db"], "select email, two_factor_confirmed_at is not null from users")
-    for email, has_2fa in users:
-        if has_2fa != "t":
-            failed = True
-            finding(f"coolify user {email.split('@')[0]}", "has no two-factor login",
-                    "The operator enables it in Coolify: Profile, Two-factor authentication")
-except ConfigError as error:
+for item in coolify.doctor_findings(state):
+    if item["subject"] not in admin_subjects:
+        continue
     failed = True
-    finding("coolify database", str(error), "Check coolify_db in config/platform.json")
-for host_ip, port in pf.published_ports(config["coolify_container"]):
-    if host_ip not in ("127.0.0.1", "::1"):
+    finding(item["subject"], item["problem"], item["fix"])
+if state["db_up"]:
+    try:
+        rows = pf.psql(config["coolify_db"], "select is_auto_update_enabled from instance_settings")
+    except ConfigError as error:
         failed = True
-        finding(f"{config['coolify_container']} port {port}", f"is published on {host_ip}, bypassing the login gate",
-                "Unpublish it or bind it to 127.0.0.1; reach the dashboard through its gated host or the tailnet")
+        finding("coolify", str(error),
+                'Ask the operator, then: steward platform auto-update off --operator-approved "..."')
+    else:
+        if rows and rows[0][0] == "t":
+            failed = True
+            finding("coolify", "updates itself automatically",
+                    'Ask the operator, then: steward platform auto-update off --operator-approved "..."')
+if state["running"]:
+    try:
+        ports = pf.published_ports(config["coolify_container"])
+    except (ConfigError, OSError, ValueError) as error:
+        failed = True
+        finding(config["coolify_container"], f"ports could not be read: {error}",
+                "Unpublish public ports or bind them to 127.0.0.1")
+    else:
+        for host_ip, port in ports:
+            if host_ip not in ("127.0.0.1", "::1"):
+                failed = True
+                finding(f"{config['coolify_container']} port {port}",
+                        f"is published on {host_ip}, bypassing the login gate",
+                        "Unpublish it or bind it to 127.0.0.1; reach the dashboard through its gated host or the tailnet")
 sys.exit(1 if failed else 0)

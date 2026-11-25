@@ -30,6 +30,10 @@ def main(args: list[str]) -> int:
     if server is None:
         print(f"steward mcp-run: no MCP server '{args[0]}' in agents.json", file=sys.stderr)
         return EXIT_USAGE
+    if server.http:
+        print(f"steward mcp-run: '{server.name}' is an HTTP MCP server. The harness connects to its url. "
+              "This command does not start it.", file=sys.stderr)
+        return EXIT_USAGE
     env = dict(os.environ)
     for variable, file_name in server.secret_env.items():
         path = paths.secrets_root() / file_name

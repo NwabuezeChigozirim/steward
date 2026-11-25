@@ -29,6 +29,9 @@ def secret_path(word: str) -> bool:
 def check(event):
     for words in segments(event.command):
         name, args = program(words)
+        if name == "steward" and args[:1] == ["mcp-headers"]:
+            return ("steward mcp-headers prints a bearer token for the harness. Do not run it. "
+                    "The harness reads it itself. Use the MCP tools or a steward command.")
         if name == "docker" and args[:1] == ["inspect"] and not any(
                 a in ("-f", "--format") or a.startswith("--format=") for a in args):
             return ("docker inspect prints each container's environment, which holds secrets. "

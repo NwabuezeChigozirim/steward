@@ -1,7 +1,8 @@
 {
-  "_note": "Coolify fills the workloads slot (D4, D70-D72).",
+  "_note": "Coolify fills the workloads slot (D4, D70-D72). The agent token is full permission, including root, delete, and read:sensitive. That widens the blast radius and was an explicit operator choice.",
   "name": "coolify",
   "summary": "Workload platform: pinned versions, safe app creation, deploys with rollback",
   "requires": [],
-  "settings": ["platform"]
+  "settings": ["platform"],
+  "slot": "workloads"
 }
