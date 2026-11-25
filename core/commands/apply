@@ -111,15 +111,25 @@ def main(args: list[str]) -> int:
     for agent in config.agents:
         installed, where = render.load_adapter(agent).installed(context.admin_home)
         plugins.append({"agent": agent, "installed": installed, "where": where})
+    present = agents.detect(context.admin_home)
+    detection = {"installed_here": present, "wired_not_installed": [a for a in config.agents if a not in present],
+                 "installed_not_wired": [a for a in present if a not in config.agents]}
 
     differences = [s for s in states if s["state"] != "same"] + [p for p in plugins if not p["installed"]]
     if opts.json:
         print(json.dumps({"agents_config": config.source, "rendered_files": len(artifacts),
                           "kept": str(keep) if keep else None, "validation": [
                               {"subject": s, "problem": p} for s, p in problems], "validators": notes,
-                          "enforcement": states, "plugins": plugins}, indent=2))
+                          "enforcement": states, "plugins": plugins, "detection": detection}, indent=2))
     else:
         print(f"Rendered {len(artifacts)} files for {', '.join(config.agents)} from {config.source}.")
+        print(f"Agents installed here: {', '.join(present) or 'none found'}.")
+        if detection["wired_not_installed"]:
+            print(f"  - wired but not installed yet: {', '.join(detection['wired_not_installed'])} "
+                  "(their files wait for the agent)")
+        if detection["installed_not_wired"]:
+            print(f"  ! installed but not wired: {', '.join(detection['installed_not_wired'])}; "
+                  "add them to agents.json, or set \"agents\": \"detected\"")
         print(f"Kept in {keep}." if keep else "Staging removed; use --keep <dir> to inspect it.")
         print("\nValidation")
         if problems:

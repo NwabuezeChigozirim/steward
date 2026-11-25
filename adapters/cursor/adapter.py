@@ -1,13 +1,26 @@
 """Cursor: system hooks in /etc/cursor/hooks.json, the policy through /AGENTS.md and an always-applied
-user rule, and a local plugin (Cursor Plugin format)."""
+user rule, and a local plugin (Cursor Plugin format, `.cursor-plugin/plugin.json`).
+
+The plugin uses what Cursor offers beyond portable skills (docs/agent-plugins.md):
+- the policy as an always-applied rule inside the plugin, since the editor does not read rule files from
+  ~/.cursor/rules (only self-hosted workers do) and /AGENTS.md is read only at a project root;
+- slash commands as skills the operator invokes (`disable-model-invocation`), Cursor's replacement for the
+  legacy commands folder;
+- core subagents as Cursor subagents, `readonly` where the core marks them so.
+"""
 
 from pathlib import Path
 
 from steward.agents import dumps
-from steward.render import Artifact, Context, read_staged_json
+from steward.render import Artifact, Context, command_body, read_staged_json, skill_text
 
 AGENT = "cursor"
 PLUGIN = "plugins/cursor/steward"
+SKILL_KEYS = {"name", "description", "disable-model-invocation"}
+# The fields Cursor's published plugin schema allows (additionalProperties is false).
+MANIFEST_KEYS = {"name", "displayName", "description", "version", "author", "publisher", "homepage", "repository",
+                 "license", "logo", "keywords", "category", "tags", "minClientVersions", "rules", "agents", "skills",
+                 "commands", "hooks", "mcpServers", "variables"}
 
 EVENTS = (("sessionStart", "session-start", 30), ("beforeSubmitPrompt", "prompt", 10),
           ("preToolUse", "before-tool", 10), ("postToolUse", "after-tool", 10),
@@ -26,11 +39,16 @@ def rule(context: Context) -> str:
             + context.policy_text)
 
 
-def command_file(command: dict) -> str:
-    return (f"# {command['summary']}\n\n"
-            f"Run `{command['run']}` with any arguments the operator gave after the command "
-            f"({command['arguments'] or 'none'}), and show the operator its output. "
-            "If it fails, show the error and what it says to do.\n")
+def command_skill(command: dict) -> str:
+    body = command_body(command, "")
+    if command["arguments"]:
+        body += f" Pass on any arguments the operator gave after the command ({command['arguments']})."
+    return skill_text(command["name"], command["summary"], body, {"disable-model-invocation": True})
+
+
+def subagent_file(subagent) -> str:
+    return (f"---\nname: {subagent.name}\ndescription: {subagent.description}\nmodel: inherit\n"
+            f"readonly: {'true' if subagent.readonly else 'false'}\n---\n\n" + subagent.instructions)
 
 
 def render(context: Context) -> list[Artifact]:
@@ -43,16 +61,22 @@ def render(context: Context) -> list[Artifact]:
                  dumps(hooks(context))),
         Artifact(AGENT, "experience", f"{PLUGIN}/.cursor-plugin/plugin.json", None, dumps({
             "name": "steward",
+            "displayName": "Steward",
             "version": context.version,
-            "description": "Work on a Steward machine: skills and commands. Generated; do not edit.",
+            "description": "Work on a Steward machine: policy rule, skills and subagents. Generated; do not edit.",
             "author": {"name": "Steward"},
+            "keywords": ["steward", "operations", "server", "governance"],
         })),
+        Artifact(AGENT, "experience", f"{PLUGIN}/rules/steward-policy.mdc", None, rule(context)),
     ]
     for name, text in context.skills.items():
         artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/skills/{name}/SKILL.md", None, text))
-    for command in context.slash_commands:
-        artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/commands/{command['name']}.md", None,
-                                  command_file(command)))
+    for command in context.command_skills():
+        artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/skills/{command['name']}/SKILL.md", None,
+                                  command_skill(command)))
+    for subagent in context.subagents:
+        artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/agents/{subagent.name}.md", None,
+                                  subagent_file(subagent)))
     if context.mcp:
         artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/mcp.json", None, dumps({"mcpServers": {
             s.name: {"command": context.steward_bin, "args": ["mcp-run", s.name]} for s in context.mcp}})))
@@ -65,6 +89,12 @@ def validate(root: Path) -> list[tuple[str, str, str]]:
         manifest = read_staged_json(root, f"{PLUGIN}/.cursor-plugin/plugin.json")
         if not manifest.get("name"):
             problems.append((f"{PLUGIN}/.cursor-plugin/plugin.json", "needs name", "problem"))
+        unknown = sorted(set(manifest) - MANIFEST_KEYS)
+        if unknown:
+            problems.append((f"{PLUGIN}/.cursor-plugin/plugin.json", f"keys Cursor's schema refuses: {unknown}",
+                             "problem"))
+        if (root / PLUGIN / "commands").exists():
+            problems.append((PLUGIN, "commands/ is legacy in Cursor; render slash commands as skills", "problem"))
         hook_file = read_staged_json(root, "enforcement/cursor/etc/cursor/hooks.json")
         if hook_file.get("version") != 1:
             problems.append(("enforcement/cursor/etc/cursor/hooks.json", "version must be 1", "problem"))

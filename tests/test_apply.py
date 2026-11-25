@@ -87,7 +87,8 @@ class RenderTest(EnvironmentCase):
             "/var/lib/steward/AGENTS.md", "/etc/claude-code/CLAUDE.md",
             "/etc/claude-code/managed-settings.d/50-steward.json", f"{home}/.codex/AGENTS.md",
             "/etc/codex/requirements.toml", "/AGENTS.md",
-            f"{home}/.cursor/rules/00-steward.mdc", "/etc/cursor/hooks.json"]))
+            f"{home}/.cursor/rules/00-steward.mdc", "/etc/cursor/hooks.json",
+            f"{home}/.codex/agents/steward-inspector.toml", f"{home}/.codex/agents/steward-verifier.toml"]))
         policy = (ROOT / "core" / "policy.md").read_text()
         self.assertEqual(targets["/var/lib/steward/AGENTS.md"].content, policy)
         self.assertIn(policy, targets[f"{home}/.cursor/rules/00-steward.mdc"].content)
@@ -116,11 +117,40 @@ class RenderTest(EnvironmentCase):
         for skill in ("steward", "todo", "operator-decisions"):
             for plugin in ("plugins/claude-code/steward", "plugins/codex/steward", "plugins/cursor/steward"):
                 self.assertIn(f"{plugin}/skills/{skill}/SKILL.md", staged)
-        for command in ("todo", "doctor", "status"):
-            self.assertIn(f"plugins/claude-code/steward/commands/{command}.md", staged)
-            self.assertIn(f"plugins/cursor/steward/commands/{command}.md", staged)
-        codex_skills = sorted(s.split("/")[4] for s in staged if s.startswith("plugins/codex/steward/skills/"))
-        self.assertEqual(codex_skills, ["doctor", "operator-decisions", "status", "steward", "todo"])
+        for plugin in ("plugins/claude-code/steward", "plugins/codex/steward", "plugins/cursor/steward"):
+            skills = sorted({s.split("/")[4] for s in staged if s.startswith(f"{plugin}/skills/")})
+            self.assertEqual(skills, ["doctor", "operator-decisions", "status", "steward", "todo"])
+            self.assertFalse(any(s.startswith(f"{plugin}/commands/") for s in staged))
+        for plugin in ("plugins/claude-code/steward", "plugins/cursor/steward"):
+            for agent in ("steward-inspector", "steward-verifier"):
+                self.assertIn(f"{plugin}/agents/{agent}.md", staged)
+        self.assertIn("plugins/cursor/steward/rules/steward-policy.mdc", staged)
+        self.assertIn("plugins/codex/steward/skills/doctor/agents/openai.yaml", staged)
+
+    def test_command_skills_are_operator_invoked(self):
+        _, artifacts = self.render()
+        by_staged = {a.staged: a.content for a in artifacts}
+        claude = by_staged["plugins/claude-code/steward/skills/doctor/SKILL.md"]
+        self.assertIn("disable-model-invocation: true", claude)
+        self.assertIn('argument-hint: "[<check>...]"', claude)
+        self.assertIn("Bash(steward doctor *)", claude)
+        self.assertIn("disable-model-invocation: true", by_staged["plugins/cursor/steward/skills/doctor/SKILL.md"])
+        self.assertIn("allow_implicit_invocation: false",
+                      by_staged["plugins/codex/steward/skills/doctor/agents/openai.yaml"])
+        self.assertIn("readonly: true", by_staged["plugins/cursor/steward/agents/steward-inspector.md"])
+        self.assertIn("disallowedTools: Edit", by_staged["plugins/claude-code/steward/agents/steward-inspector.md"])
+
+    def test_detected_agents(self):
+        (self.machine.home / ".codex").mkdir()
+        self.agents_json({**AgentsConfigTest.GOOD, "agents": "detected", "review_agent": "codex", "mcp": {}})
+        saved = os.environ.get("PATH")
+        os.environ["PATH"] = ""
+        try:
+            config = agents.load()
+        finally:
+            os.environ["PATH"] = saved
+        self.assertEqual(config.agents, ["codex"])
+        self.assertIn("detected", config.source)
 
     def test_mcp_uses_launcher_and_never_secret_values(self):
         self.agents_json({**AgentsConfigTest.GOOD, "agents": ["claude-code", "codex", "cursor"]})
