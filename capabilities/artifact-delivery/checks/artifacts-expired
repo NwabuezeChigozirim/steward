@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+# @check    artifacts-expired
+# @summary  Every library file has a publish record, and expired ones are listed for removal
+#
+# Published files carry a record and an expiry (D89). Files past their expiry,
+# and files nobody recorded, are listed; removal needs the operator's approval.
+import sys
+
+from steward import artifacts as af
+from steward import paths
+from steward.checks import finding, skip
+from steward.config import ConfigError
+
+try:
+    config = af.settings()
+    old, unknown = af.expired(), af.unrecorded(config)
+except ConfigError as error:
+    finding(str(paths.config_file("artifacts")), str(error), "Fix the file")
+    sys.exit(1)
+except PermissionError as error:
+    skip(f"cannot read the library: {error}")
+for record in old:
+    reference = f"{record['project']}/{record['name']}"
+    finding(reference, f"expired on {record['expires']}",
+            f'Ask the operator, then: steward artifact remove {reference} --operator-approved "..." '
+            f"(or steward artifact extend {reference} --days N)")
+for path in unknown[:20]:
+    finding(str(path), "has no publish record",
+            f'steward artifact adopt {path.parent.name}/{path.name} --why "..." (ask the operator what it is for)')
+if len(unknown) > 20:
+    finding(f"{len(unknown) - 20} more files", "have no publish record", "See steward artifact list")
+sys.exit(1 if old or unknown else 0)

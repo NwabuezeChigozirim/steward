@@ -1,0 +1,7 @@
+{
+  "_note": "Published files carry a record and an expiry; share links expire on their own (D89).",
+  "name": "artifact-delivery",
+  "summary": "Library files with a publish record and expiry, and share links that expire",
+  "requires": [],
+  "settings": ["artifacts"]
+}

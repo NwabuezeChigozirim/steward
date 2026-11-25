@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+# @check    share-links
+# @summary  No share link outlives its expiry, and no share folder or route is left behind
+#
+# A share link opens one file without the login gate until it expires (D89).
+# The timer removes expired links; this check catches anything it missed.
+import sys
+import time
+
+from steward import artifacts as af
+from steward import paths
+from steward.checks import finding
+from steward.config import ConfigError
+
+try:
+    config = af.settings()
+    late = [s for s in af.shares() if s["expires"] <= time.time()]
+    leftovers = af.leftover_shares(config)
+except ConfigError as error:
+    finding(str(paths.config_file("artifacts")), str(error), "Fix the file")
+    sys.exit(1)
+for entry in late:
+    finding(f"share of {entry['artifact']}", "is past its expiry but still open", "steward artifact expire-shares")
+for item in leftovers:
+    finding(item, "belongs to no active share link", "Remove it; it may open a file without the login gate")
+sys.exit(1 if late or leftovers else 0)

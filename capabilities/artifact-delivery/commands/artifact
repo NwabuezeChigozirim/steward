@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+# @command  artifact
+# @summary  Publish files to the operator's library with a record, expiry and share links
+# @writes   yes
+# @risk     medium
+#
+# Usage: steward artifact publish <project> <file> --why "<...>" [--name NAME] [--days N | --keep] [--dry-run]
+#        steward artifact list [--expired]
+#        steward artifact adopt <project>/<name> --why "<...>" [--days N | --keep]
+#        steward artifact extend <project>/<name> (--days N | --keep)
+#        steward artifact remove <project>/<name> --operator-approved "<...>"
+#        steward artifact share <project>/<name> --for 24h --operator-approved "<...>" [--dry-run]
+#        steward artifact unshare <token>
+#        steward artifact expire-shares
+#
+# publish copies one file into the login-gated library without replacing
+# anything and records who, when, why, the checksum, the source and an expiry
+# (D89). Expired files are removed only with the operator's approval. share
+# lets someone without a gate account download one file until the link
+# expires; a timer removes expired links. Never publish credentials or private
+# data: a share link is open to anyone who has it.
+import argparse
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+from steward import EXIT_FAILED, EXIT_USAGE, events, exposure, todos
+from steward import artifacts as af
+from steward.config import ConfigError
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward artifact: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def parser() -> Parser:
+    top = Parser(prog="steward artifact", add_help=False)
+    actions = top.add_subparsers(dest="action", required=True, parser_class=Parser)
+
+    def lifetime(sub, required=False):
+        group = sub.add_mutually_exclusive_group(required=required)
+        group.add_argument("--days", type=int)
+        group.add_argument("--keep", action="store_true")
+
+    publish = actions.add_parser("publish", add_help=False)
+    publish.add_argument("project")
+    publish.add_argument("file")
+    publish.add_argument("--why", required=True)
+    publish.add_argument("--name")
+    publish.add_argument("--dry-run", action="store_true")
+    lifetime(publish)
+    actions.add_parser("list", add_help=False).add_argument("--expired", action="store_true")
+    adopt = actions.add_parser("adopt", add_help=False)
+    adopt.add_argument("reference")
+    adopt.add_argument("--why", required=True)
+    lifetime(adopt)
+    extend = actions.add_parser("extend", add_help=False)
+    extend.add_argument("reference")
+    lifetime(extend, required=True)
+    remove = actions.add_parser("remove", add_help=False)
+    remove.add_argument("reference")
+    remove.add_argument("--operator-approved", required=True)
+    share = actions.add_parser("share", add_help=False)
+    share.add_argument("reference")
+    share.add_argument("--for", dest="duration", required=True)
+    share.add_argument("--operator-approved", required=True)
+    share.add_argument("--dry-run", action="store_true")
+    actions.add_parser("unshare", add_help=False).add_argument("token")
+    actions.add_parser("expire-shares", add_help=False)
+    return top
+
+
+def days(opts, config) -> int | None:
+    if opts.keep:
+        return None
+    if opts.days is not None and not 1 <= opts.days <= 3650:
+        raise ConfigError("--days must be from 1 to 3650")
+    return opts.days or config["default_days"]
+
+
+def hours(text: str) -> int:
+    if text.endswith("h") and text[:-1].isdigit():
+        return int(text[:-1])
+    if text.endswith("d") and text[:-1].isdigit():
+        return int(text[:-1]) * 24
+    raise ConfigError("--for takes hours or days, for example 24h or 3d")
+
+
+def stamp(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def main(args: list[str]) -> int:
+    opts = parser().parse_args(args)
+    try:
+        config = af.settings()
+        if opts.action == "publish":
+            source = Path(opts.file)
+            name = opts.name or source.name
+            if opts.dry_run:
+                af.check_names(opts.project, name)
+                print(f"Would publish {source} as {config['library'] / opts.project / name}, expiring "
+                      + ("never" if opts.keep else f"in {days(opts, config)} days"))
+                return 0
+            record = af.publish(config, opts.project, source, name, opts.why, days(opts, config))
+            where = f"{config['url'].rstrip('/')}/{opts.project}/{name}" if config["url"] else \
+                str(config["library"] / opts.project / name)
+            print(f"Published {where}\n  sha256 {record['sha256']}\n  expires {record['expires'] or 'never'}")
+            return 0
+        if opts.action == "list":
+            rows = af.expired() if opts.expired else af.records()
+            for r in rows:
+                print(f"  {r['project'] + '/' + r['name']:<48} {r['at']}  expires {r['expires'] or 'never':<10}  "
+                      f"{r['why'][:40]}")
+            if not opts.expired:
+                for path in af.unrecorded(config):
+                    print(f"  {path.parent.name + '/' + path.name:<48} NO RECORD (steward artifact adopt)")
+                for entry in af.shares():
+                    print(f"  share {entry['artifact']} until {stamp(entry['expires'])}  (token {entry['token'][:8]}...)")
+            return 0
+        if opts.action == "adopt":
+            record = af.adopt(config, opts.reference, opts.why, days(opts, config))
+            print(f"Recorded {opts.reference}; expires {record['expires'] or 'never'}.")
+            return 0
+        if opts.action == "extend":
+            record = af.extend(opts.reference, days(opts, config))
+            print(f"{opts.reference} now expires {record['expires'] or 'never'}.")
+            return 0
+        if opts.action == "remove":
+            af.remove(config, opts.reference)
+            events.record_anywhere("manual", todos.current_agent(), f"artifact removed: {opts.reference}; approval: "
+                                   f"{opts.operator_approved}")
+            print(f"Removed {opts.reference}.")
+            return 0
+        if opts.action == "share":
+            length = hours(opts.duration)
+            record = af.find(opts.reference)
+            if opts.dry_run:
+                af.share_host(config)
+                print(f"Would open a link to {opts.reference} for {length} hours without the login gate, then "
+                      "remove it automatically")
+                return 0
+            entry = af.share(config, opts.reference, length)
+            url = f"https://{entry['host']}{entry['path']}{record['name']}"
+            status = None
+            for _ in range(10):
+                time.sleep(2)
+                status, _, _ = exposure.probe(url)
+                if status == 200:
+                    break
+            if status != 200:
+                af.unshare(config, entry["token"])
+                raise ConfigError(f"the link answered {status} instead of the file; removed the share")
+            events.record_anywhere("manual", todos.current_agent(), f"share link for {opts.reference} until "
+                                   f"{stamp(entry['expires'])}; approval: {opts.operator_approved}")
+            print(f"Anyone with this link can download the file until {stamp(entry['expires'])}:\n  {url}")
+            return 0
+        if opts.action == "unshare":
+            if opts.token not in {s["token"] for s in af.shares()}:
+                raise ConfigError("no share with that token")
+            af.unshare(config, opts.token)
+            print("Removed the share link.")
+            return 0
+        gone = af.expire_shares(config)
+        if gone:
+            events.record_anywhere("manual", "steward", f"expired {len(gone)} share links")
+            print(f"Removed {len(gone)} expired share links.")
+        return 0
+    except (ConfigError, OSError) as error:
+        print(f"steward artifact: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

@@ -89,6 +89,12 @@ def load() -> dict:
                       "why": _text(item["why"], f"{where}: why"), "owner": _text(item["owner"], f"{where}: owner"),
                       "until": _date_or_none(item.get("until"), where), "open_paths": open_paths,
                       "private_paths": private_paths, "headers": item.get("headers", True)})
+    if "artifact-delivery" in paths.enabled_capabilities():
+        from steward import artifacts
+        for host, share_path, why in artifacts.active_share_paths():
+            for entry in hosts:
+                if entry["host"] == host and entry["class"] == "private":
+                    entry["open_paths"] = [*entry["open_paths"], {"path": share_path.rstrip("/"), "why": why}]
     names = [h["host"] for h in hosts]
     duplicates = sorted({n for n in names if names.count(n) > 1})
     if duplicates:

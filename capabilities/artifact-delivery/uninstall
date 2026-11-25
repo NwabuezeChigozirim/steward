@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Uninstall artifact-delivery: removes every share link and the timer. Published files and records stay."""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import artifacts as af  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
+names = ["steward-shares.timer", "steward-shares.service"]
+try:
+    open_shares = af.shares()
+except ConfigError:
+    open_shares = []
+if "--dry-run" in sys.argv[1:]:
+    print(f"Would close {len(open_shares)} share links and remove " + ", ".join(names) + "; published files stay")
+    sys.exit(0)
+config = af.settings()
+for entry in open_shares:
+    af.unshare(config, entry["token"])
+subprocess.run(["systemctl", "disable", "--now", names[0]], capture_output=True)
+for name in names:
+    (UNITS / name).unlink(missing_ok=True)
+print(f"Closed {len(open_shares)} share links; published files and records stay.")

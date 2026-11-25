@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Install artifact-delivery: a timer that removes expired share links every ten minutes. Usage: install [--dry-run]"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import artifacts as af  # noqa: E402
+from steward import paths  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
+STEWARD = paths.framework_root() / "bin" / "steward"
+try:
+    af.settings()
+except ConfigError as error:
+    print(f"artifact-delivery: {error}", file=sys.stderr)
+    sys.exit(3)
+files = {UNITS / "steward-shares.service": f"[Unit]\nDescription=Steward: remove expired share links\n\n[Service]\n"
+                                          f"Type=oneshot\nExecStart={STEWARD} artifact expire-shares\nCPUQuota=25%\n"
+                                          "MemoryMax=256M\n",
+         UNITS / "steward-shares.timer": "[Unit]\nDescription=Steward: share links every ten minutes\n\n[Timer]\n"
+                                         "OnCalendar=*:0/10\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"}
+if "--dry-run" in sys.argv[1:]:
+    print("Would write " + ", ".join(str(p) for p in files) + " and enable the timer")
+    sys.exit(0)
+for path, content in files.items():
+    path.write_text(content)
+subprocess.run(["systemctl", "daemon-reload"], check=True)
+subprocess.run(["systemctl", "enable", "--now", "steward-shares.timer"], check=True)
+print("Installed artifact-delivery: expired share links are removed every ten minutes.")
