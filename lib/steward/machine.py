@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 from steward import paths
+from steward import contract
 from steward.config import ConfigError, read_object
 
 ROLES = ("dev", "host")
@@ -21,7 +22,7 @@ def load() -> dict:
     data = read_object(path, {"name", "role", "capabilities"})
     if not isinstance(data.get("name"), str) or not data["name"].strip():
         raise ConfigError(f"{path}: name must be text")
-    if data.get("role") not in ROLES:
+    if "role" in data and data.get("role") not in ROLES:
         raise ConfigError(f"{path}: role must be one of {', '.join(ROLES)}")
     capabilities = data.get("capabilities")
     if not isinstance(capabilities, list) or not all(isinstance(c, str) for c in capabilities) \
@@ -38,20 +39,17 @@ def save(data: dict) -> None:
 
 
 def capability_root(name: str) -> Path:
-    return paths.framework_root() / "capabilities" / name
+    if name in paths.capability_conflicts():
+        raise ConfigError(f"capability '{name}' exists in both the catalog and the machine repository")
+    found = paths.capability_root(name)
+    if found is None:
+        raise ConfigError(f"no capability named '{name}'")
+    return found
 
 
 def capability_info(name: str) -> dict:
-    path = capability_root(name) / "capability.json"
-    data = read_object(path, {"name", "summary", "requires", "settings"})
-    if data.get("name") != name:
-        raise ConfigError(f"{path}: name must be '{name}'")
-    for key in ("requires", "settings"):
-        if not isinstance(data.get(key, []), list):
-            raise ConfigError(f"{path}: {key} must be a list")
-    return data
+    return contract.info(capability_root(name))
 
 
 def all_capabilities() -> list[str]:
-    root = paths.framework_root() / "capabilities"
-    return sorted(p.name for p in root.iterdir() if (p / "capability.json").is_file()) if root.is_dir() else []
+    return sorted({name for name, _place, _path in paths.iter_capability_dirs()})

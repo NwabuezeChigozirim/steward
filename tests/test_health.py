@@ -83,7 +83,7 @@ class RebootTest(EnvCase):
     def load_reboot(self):
         import importlib.machinery
         import importlib.util
-        path = str(ROOT / "capabilities" / "health" / "commands" / "reboot")
+        path = str(ROOT / "catalog" / "health" / "commands" / "reboot")
         loader = importlib.machinery.SourceFileLoader("steward_reboot", path)
         module = importlib.util.module_from_spec(importlib.util.spec_from_loader("steward_reboot", loader))
         with mock.patch("sys.exit"), mock.patch("sys.argv", ["reboot", "--status"]):
@@ -121,7 +121,7 @@ class FixAndInstallTest(EnvCase):
         fix = self.machine.run("health", "fix", "--dry-run", extra_env={"STEWARD_JOURNALD_DIR": str(self.machine.home / "j")})
         self.assertIn("SystemMaxUse=500M", fix.stdout)
         self.assertFalse((self.machine.home / "j").exists())
-        install = subprocess.run([str(ROOT / "capabilities" / "health" / "install"), "--dry-run"], capture_output=True,
+        install = subprocess.run([str(ROOT / "catalog" / "health" / "install"), "--dry-run"], capture_output=True,
                                  text=True, env=dict(os.environ, STEWARD_SYSTEMD_DIR=str(self.machine.home / "u")))
         self.assertIn("steward-doctor.timer", install.stdout)
         self.assertIn("steward-reboot-verify.service", install.stdout)

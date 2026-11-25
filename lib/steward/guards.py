@@ -1,7 +1,7 @@
 """Guards: checks that block an agent's action before it runs (design section 7).
 
-A guard is one Python file in core/guards/, capabilities/<name>/guards/ or the machine repository's
-rules/guards/. It defines:
+A guard is one Python file in core/guards/, catalog/<name>/guards/, the machine repository's
+capabilities/<name>/guards/, or its rules/guards/. It defines:
 
     NAME = "<file name without .py>"
     SUMMARY = "<one line, capital first, no full stop>"
@@ -38,11 +38,7 @@ class Guard:
 
 
 def guard_roots() -> list[tuple[str, Path]]:
-    roots = [("machine", paths.machine_root() / "rules" / "guards")]
-    for name in sorted(paths.enabled_capabilities()):
-        roots.append((f"capability:{name}", paths.framework_root() / "capabilities" / name / "guards"))
-    roots.append(("core", paths.framework_root() / "core" / "guards"))
-    return roots
+    return paths.component_roots("guards", paths.machine_root() / "rules" / "guards")
 
 
 def load(path: Path, source: str) -> Guard:

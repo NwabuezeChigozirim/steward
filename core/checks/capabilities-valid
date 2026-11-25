@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+# @check    capabilities-valid
+# @summary  Each capability name lives in one place and enabled ones pass the contract
+#
+# A name in both the framework catalog and the machine repository is an error.
+# Every capability that machine.json enables must pass the capability contract.
+import sys
+
+from steward import contract, paths
+from steward.checks import finding
+
+failed = False
+for name in paths.capability_conflicts():
+    failed = True
+    finding(name, "exists in both the catalog and the machine repository",
+            "Keep the catalog copy or the machine copy, and remove the other")
+for name in paths.enabled_capabilities():
+    if name in paths.capability_conflicts():
+        continue
+    root = paths.capability_root(name)
+    if root is None:
+        failed = True
+        finding(name, "is enabled but no capability folder exists",
+                f"Disable it or add catalog/{name} or the machine repository's capabilities/{name}")
+        continue
+    for problem in contract.folder_problems(root):
+        failed = True
+        finding(name, problem, "Fix the capability folder so steward capability check passes")
+sys.exit(1 if failed else 0)

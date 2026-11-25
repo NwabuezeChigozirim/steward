@@ -46,8 +46,8 @@ class Context:
 def build_context(config: agents.AgentsConfig) -> Context:
     root = paths.framework_root()
     policy = (root / "core" / "policy.md").read_text(encoding="utf-8")
-    for name in sorted(paths.enabled_capabilities()):
-        fragment = root / "capabilities" / name / "policy.md"
+    for _name, capability in paths.enabled_capability_dirs():
+        fragment = capability / "policy.md"
         if fragment.is_file():
             policy += "\n" + fragment.read_text(encoding="utf-8")
     skills = {name: (root / "core" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")

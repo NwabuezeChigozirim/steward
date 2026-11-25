@@ -213,7 +213,7 @@ class CommandTest(unittest.TestCase):
                                   "--dry-run").returncode, 2)
 
     def test_install_dry_run(self):
-        result = subprocess.run([str(ROOT / "capabilities" / "access" / "install"), "--dry-run"], capture_output=True,
+        result = subprocess.run([str(ROOT / "catalog" / "access" / "install"), "--dry-run"], capture_output=True,
                                 text=True, env=dict(os.environ, STEWARD_ETC=str(self.machine.etc),
                                                     STEWARD_SYSTEMD_DIR=str(self.units),
                                                     STEWARD_FAIL2BAN_DIR=str(self.machine.home / "jail.d")))

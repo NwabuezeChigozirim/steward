@@ -1,72 +1,174 @@
 #!/usr/bin/env python3
 # @command  capability
-# @summary  List capabilities, or enable or disable one on this machine
+# @summary  List, check, create, enable, or disable a capability
 # @writes   yes
 # @risk     high
 #
 # Usage: steward capability list [--json]
+#        steward capability check [<name>]
+#        steward capability new <name> [--machine]
 #        steward capability enable <name> [--dry-run]
 #        steward capability disable <name> [--dry-run]
 #
-# enable runs the capability's install (idempotent), then adds it to
-# machine.json; disable runs its uninstall, then removes it. --dry-run shows
-# what install or uninstall would change and edits nothing. Enabling changes
-# shared machine configuration, so do it only when the operator asks.
+# check reports a folder that breaks the capability contract, and a name that
+# exists in both the catalog and the machine repository. new writes a folder
+# that passes check, in the framework catalog, or in the machine repository
+# with --machine. enable runs the capability's install (idempotent), then adds
+# the name to machine.json. It does not copy the folder and it does not rewrite
+# harness files. disable runs uninstall, then removes the name. --dry-run
+# changes nothing. Enabling changes shared machine configuration, so do it only
+# when the operator asks.
 import json
+import stat
 import subprocess
 import sys
+from pathlib import Path
 
-from steward import EXIT_FAILED, EXIT_REFUSED, EXIT_USAGE, machine
+from steward import EXIT_FAILED, EXIT_REFUSED, EXIT_USAGE, machine, paths
+from steward import contract
 from steward.config import ConfigError
 
+ACTIONS = ("list", "check", "new", "enable", "disable")
 
-def main(args: list[str]) -> int:
-    dry_run = "--dry-run" in args
-    as_json = "--json" in args
-    words = [a for a in args if a not in ("--dry-run", "--json")]
-    if not words or words[0] not in ("list", "enable", "disable") or (words[0] != "list" and len(words) != 2):
-        print("steward capability: usage: steward capability list | enable <name> | disable <name> [--dry-run]",
-              file=sys.stderr)
-        return EXIT_USAGE
-    try:
-        config = machine.load()
-    except ConfigError as error:
-        if words[0] != "list":
-            print(f"steward capability: {error}", file=sys.stderr)
-            return EXIT_REFUSED
-        config = {"capabilities": []}
 
-    if words[0] == "list":
-        rows = []
-        for name in machine.all_capabilities():
-            try:
-                info = machine.capability_info(name)
-                rows.append({"name": name, "summary": info["summary"], "enabled": name in config["capabilities"],
-                             "settings": info.get("settings", []), "problem": None})
-            except ConfigError as error:
-                rows.append({"name": name, "summary": "", "enabled": False, "settings": [], "problem": str(error)})
-        if as_json:
-            print(json.dumps(rows, indent=2))
-        else:
-            for row in rows:
-                mark = "on " if row["enabled"] else "off"
-                print(f"  {mark}  {row['name']:<22} {row['problem'] or row['summary']}")
-        return EXIT_FAILED if any(r["problem"] for r in rows) else 0
+def fail(message: str, code: int) -> int:
+    print(f"steward capability: {message}", file=sys.stderr)
+    return code
 
-    action, name = words
+
+def conflicts() -> list[str]:
+    return paths.capability_conflicts()
+
+
+def list_capabilities(config: dict, as_json: bool) -> int:
+    rows = []
+    duplicated = set(conflicts())
+    for name in machine.all_capabilities():
+        if name in duplicated:
+            rows.append({"name": name, "summary": "", "enabled": name in config["capabilities"],
+                         "settings": [], "problem": "exists in both the catalog and the machine repository"})
+            continue
+        try:
+            info = machine.capability_info(name)
+            rows.append({"name": name, "summary": info["summary"], "enabled": name in config["capabilities"],
+                         "settings": info.get("settings", []), "problem": None})
+        except ConfigError as error:
+            rows.append({"name": name, "summary": "", "enabled": False, "settings": [], "problem": str(error)})
+    if as_json:
+        print(json.dumps(rows, indent=2))
+    else:
+        for row in rows:
+            mark = "on " if row["enabled"] else "off"
+            print(f"  {mark}  {row['name']:<22} {row['problem'] or row['summary']}")
+    return EXIT_FAILED if any(row["problem"] for row in rows) else 0
+
+
+def check(name: str | None) -> int:
+    problems = [f"{item}: exists in both the catalog and the machine repository" for item in conflicts()]
+    if name is None:
+        names = machine.all_capabilities()
+    elif name not in machine.all_capabilities() and name not in conflicts():
+        return fail(f"no capability named '{name}'", EXIT_USAGE)
+    else:
+        names = [name]
+    for item in names:
+        if item in conflicts():
+            continue
+        root = paths.capability_root(item)
+        problems += [f"{item}: {problem}" for problem in contract.folder_problems(root)]
+    if problems:
+        print("\n".join(problems))
+        return EXIT_FAILED
+    print("Every capability passes the contract." if name is None else f"{name} passes the contract.")
+    return 0
+
+
+def _write(path: Path, text: str, executable: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    if executable:
+        path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def create(name: str, machine_local: bool) -> int:
+    if not contract.NAME.match(name) or len(name) > 40:
+        return fail("name must be lowercase words joined by hyphens, at most 40 characters", EXIT_USAGE)
+    root = (paths.machine_capabilities_dir() if machine_local else paths.catalog_dir()) / name
+    if root.exists() or name in machine.all_capabilities():
+        return fail(f"'{name}' already exists", EXIT_REFUSED)
+    _write(root / "capability.json", json.dumps({
+        "name": name,
+        "summary": f"Sample capability {name} with a skill, a command, and a subagent",
+        "requires": [],
+        "settings": [],
+    }, indent=2) + "\n")
+    _write(root / "policy.md", f"## {name}\n- Use `steward {name}` for this capability's one command.\n")
+    _write(root / "README.md",
+           f"# {name}\n\nThis capability adds one command, one skill, and one subagent. "
+           f"`steward {name}` prints a single line. Enable it with `steward capability enable {name}`.\n")
+    _write(root / "install",
+           "#!/usr/bin/env python3\nimport sys\n"
+           f"print('Would install {name}' if '--dry-run' in sys.argv[1:] else 'Installed {name}.')\n",
+           executable=True)
+    _write(root / "uninstall",
+           "#!/usr/bin/env python3\nimport sys\n"
+           f"print('Would remove {name}' if '--dry-run' in sys.argv[1:] else 'Removed {name}.')\n",
+           executable=True)
+    _write(root / "commands" / name,
+           "#!/usr/bin/env python3\n"
+           f"# @command  {name}\n"
+           f"# @summary  Show that the {name} capability is installed\n"
+           "# @writes   no\n"
+           "# @risk     low\n"
+           "#\n"
+           f"# Usage: steward {name}\n"
+           "#\n"
+           "# Prints one line naming this capability. A nonzero exit means the command failed.\n"
+           f"print({name!r})\n",
+           executable=True)
+    _write(root / "skills" / name / "SKILL.md",
+           "---\n"
+           f"name: {name}\n"
+           f"description: Use when the operator asks {name} to explain its job or to run its command.\n"
+           "---\n\n"
+           f"Run `steward {name}` and show the operator its output.\n")
+    _write(root / "agents" / f"{name}.md",
+           "---\n"
+           f"name: {name}\n"
+           f"description: Use when the operator wants {name} handled as its own subagent.\n"
+           "---\n\n"
+           f"Handle only {name}. Run `steward {name}` and report the output.\n")
+    problems = contract.folder_problems(root)
+    if problems:
+        return fail("scaffold failed the contract: " + "; ".join(problems), EXIT_FAILED)
+    print(f"Created {root}")
+    return 0
+
+
+def change(action: str, name: str, config: dict, dry_run: bool) -> int:
+    if name in conflicts():
+        return fail(f"'{name}' exists in both the catalog and the machine repository", EXIT_FAILED)
     if name not in machine.all_capabilities():
-        print(f"steward capability: no capability named '{name}'", file=sys.stderr)
-        return EXIT_USAGE
+        return fail(f"no capability named '{name}'", EXIT_USAGE)
     try:
         info = machine.capability_info(name)
     except ConfigError as error:
-        print(f"steward capability: {error}", file=sys.stderr)
-        return EXIT_FAILED
+        return fail(str(error), EXIT_FAILED)
     if action == "enable":
-        missing = [r for r in info.get("requires", []) if r not in config["capabilities"]]
+        missing = [item for item in info.get("requires", []) if item not in config["capabilities"]]
         if missing:
-            print(f"steward capability: {name} requires {', '.join(missing)} first", file=sys.stderr)
-            return EXIT_REFUSED
+            return fail(f"{name} requires {', '.join(missing)} first", EXIT_REFUSED)
+        slot = info.get("slot")
+        if slot:
+            for other in config["capabilities"]:
+                if other == name or other in conflicts():
+                    continue
+                try:
+                    other_info = machine.capability_info(other)
+                except ConfigError:
+                    continue
+                if other_info.get("slot") == slot:
+                    return fail(f"{name} fills the {slot} slot, which {other} already fills", EXIT_REFUSED)
     script = machine.capability_root(name) / ("install" if action == "enable" else "uninstall")
     result = subprocess.run([str(script), *(["--dry-run"] if dry_run else [])])
     if result.returncode != 0 or dry_run:
@@ -77,6 +179,38 @@ def main(args: list[str]) -> int:
     machine.save(config)
     print(f"{'Enabled' if action == 'enable' else 'Disabled'} {name} in {machine.machine_file()}")
     return 0
+
+
+def main(args: list[str]) -> int:
+    dry_run = "--dry-run" in args
+    as_json = "--json" in args
+    machine_local = "--machine" in args
+    words = [a for a in args if a not in ("--dry-run", "--json", "--machine")]
+    if not words or words[0] not in ACTIONS:
+        return fail("usage: steward capability list | check [<name>] | new <name> [--machine] | "
+                    "enable <name> | disable <name>", EXIT_USAGE)
+    action = words[0]
+    if action == "list" and len(words) != 1:
+        return fail("usage: steward capability list [--json]", EXIT_USAGE)
+    if action == "check" and len(words) > 2:
+        return fail("usage: steward capability check [<name>]", EXIT_USAGE)
+    if action in ("new", "enable", "disable") and len(words) != 2:
+        return fail(f"usage: steward capability {action} <name>", EXIT_USAGE)
+    if action == "new" and (dry_run or as_json):
+        return fail("new does not take --dry-run or --json", EXIT_USAGE)
+    if action == "check":
+        return check(words[1] if len(words) == 2 else None)
+    if action == "new":
+        return create(words[1], machine_local)
+    try:
+        config = machine.load()
+    except ConfigError as error:
+        if action != "list":
+            return fail(str(error), EXIT_REFUSED)
+        config = {"capabilities": []}
+    if action == "list":
+        return list_capabilities(config, as_json)
+    return change(action, words[1], config, dry_run)
 
 
 sys.exit(main(sys.argv[1:]))

@@ -11,7 +11,7 @@ steward new command <name> --summary "<text>" --writes yes|no --risk low|medium|
 | Source | Directory |
 |---|---|
 | Machine | `/etc/steward/commands/` (machine repository) |
-| Capability | `capabilities/<name>/commands/` |
+| Capability | `catalog/<name>/commands/` or the machine repository's `capabilities/<name>/commands/` |
 | Core | `core/commands/` |
 
 A name may exist only once across all three. A duplicate makes both unusable until one is renamed.
@@ -73,7 +73,7 @@ Commands receive `STEWARD_HOME` (framework), `STEWARD_ETC` (machine repository),
 
 ## Doctor checks
 
-A doctor check is also one executable file with a header, in `core/checks/`, `capabilities/<name>/checks/` or the machine repository's `rules/checks/`. Its header has `@check` (equal to the file name), `@summary`, an optional `@needs`, and a description of what is checked. It has no `@writes` or `@risk`: a check never changes anything.
+A doctor check is also one executable file with a header, in `core/checks/`, `catalog/<name>/checks/`, the machine repository's `capabilities/<name>/checks/`, or its `rules/checks/`. Its header has `@check` (equal to the file name), `@summary`, an optional `@needs`, and a description of what is checked. It has no `@writes` or `@risk`: a check never changes anything.
 
 A check talks to `steward doctor` in one strict way:
 
@@ -89,7 +89,7 @@ Checks read settings from the machine repository's `config/<name>.json`. Setting
 
 ## Guards
 
-A guard blocks an agent's action before it runs. It is one Python file in `core/guards/`, `capabilities/<name>/guards/` or the machine repository's `rules/guards/`, with:
+A guard blocks an agent's action before it runs. It is one Python file in `core/guards/`, `catalog/<name>/guards/`, the machine repository's `capabilities/<name>/guards/`, or its `rules/guards/`, with:
 
 ```python
 NAME = "public-port"                      # equals the file name without .py
