@@ -74,6 +74,13 @@ class Coolify:
             raise ConfigError(f"Coolify API {method} {path} answered {error.code}") from None
         except (urllib.error.URLError, OSError) as error:
             raise ConfigError(f"Coolify API {method} {path} failed: {getattr(error, 'reason', error)}") from None
+        if path == "/version":
+            # Coolify 4.7 answers with a bare version such as 4.7.6, which is not JSON.
+            try:
+                text = json.loads(text)
+            except json.JSONDecodeError:
+                text = text.strip()
+            return str(text)
         result = json.loads(text)
         if isinstance(result, list):
             return [safe(r) if isinstance(r, dict) else r for r in result]
@@ -82,7 +89,7 @@ class Coolify:
         return safe(result) if isinstance(result, dict) else result
 
     def version(self) -> str:
-        return str(self.request("GET", "/version"))
+        return self.request("GET", "/version")
 
     def servers(self) -> list[dict]:
         return self.request("GET", "/servers")
