@@ -14,7 +14,7 @@ from steward.checks import finding
 
 failed = False
 target = gitpolicy.hooks_dir()
-fix_install = "Run the commit-authorship installer: steward capability enable commit-authorship"
+fix_install = "Run the commit-authorship installer: core/install/commit-authorship"
 
 if gitpolicy.system_get("core.hooksPath") != [str(target)]:
     failed = True

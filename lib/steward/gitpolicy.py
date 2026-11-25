@@ -92,12 +92,12 @@ def is_agent_identity(name: str, emails: list[str]) -> bool:
 
 
 def rendered_dispatch() -> str:
-    template = (paths.framework_root() / "capabilities" / "commit-authorship" / "hooks" / "_dispatch").read_text()
+    template = (paths.framework_root() / "core" / "git-hooks" / "_dispatch").read_text()
     return template.replace("@STEWARD_LIB@", str(paths.framework_root() / "lib"))
 
 
 def delegate_script() -> str:
-    return (paths.framework_root() / "capabilities" / "commit-authorship" / "hooks" / "_delegate").read_text()
+    return (paths.framework_root() / "core" / "git-hooks" / "_delegate").read_text()
 
 
 def hook_target(name: str) -> str:
