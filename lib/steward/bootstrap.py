@@ -82,7 +82,9 @@ def steward(*args: str, check: bool = True) -> subprocess.CompletedProcess:
 
 def download(url: str, target: Path, sha256: str | None = None) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(url, timeout=300) as response, open(target, "wb") as out:
+    # Cloudflare rejects urllib's default User-Agent on claude.ai/install.sh (HTTP 403).
+    request = urllib.request.Request(url, headers={"User-Agent": "steward-bootstrap"})
+    with urllib.request.urlopen(request, timeout=300) as response, open(target, "wb") as out:
         shutil.copyfileobj(response, out)
     digest = hashlib.sha256(target.read_bytes()).hexdigest()
     if sha256 and digest != sha256:
@@ -295,7 +297,8 @@ def coolify_run(config: dict) -> None:
             "services:\n  coolify:\n    ports: !override\n      - '127.0.0.1:8000:8080'\n"
             "  soketi:\n    ports: !override\n      - '127.0.0.1:6001:6001'\n      - '127.0.0.1:6002:6002'\n")
         if not secret_file("coolify-admin.password").is_file():
-            write_secret("coolify-admin.password", secrets.token_urlsafe(24))
+            # RootUserSeeder requires mixed case, a digit, and a symbol. token_urlsafe can be only alphanumeric.
+            write_secret("coolify-admin.password", secrets.token_urlsafe(24) + "!Aa1")
         installer = state() / "coolify-install.sh"
         digest = download(COOLIFY_INSTALLER, installer)
         sh("bash", str(installer), timeout=3600,
@@ -315,7 +318,7 @@ def coolify_run(config: dict) -> None:
             raise ConfigError("could not create the Coolify API token")
         write_secret("coolify-api.token", token.splitlines()[-1])
     sh("docker", "exec", "coolify-db", "psql", "-U", "coolify", "-d", "coolify", "-c",
-       "update instance_settings set is_auto_update_enabled = false")
+       "update instance_settings set is_auto_update_enabled = false, is_api_enabled = true")
     if container("coolify-proxy") is None:
         tinker("App\\Actions\\Proxy\\StartProxy::run(App\\Models\\Server::find(0), async: false);")
     proxy = Path("/data/coolify/proxy/docker-compose.yml")
@@ -409,6 +412,17 @@ def gate_run(config: dict) -> None:
             time.sleep(10)
         else:
             raise ConfigError("Authentik did not become healthy within 15 minutes")
+    # Authentik 2026 marks the container healthy before the bootstrap blueprint creates akadmin.
+    for _ in range(60):
+        ready = sh("docker", "exec", server, "ak", "shell", "-c",
+                   "from authentik.core.models import User\n"
+                   "print('akadmin-ready' if User.objects.filter(username='akadmin').exists() else 'akadmin-missing')",
+                   check=False, timeout=120)
+        if "akadmin-ready" in ready.stdout:
+            break
+        time.sleep(5)
+    else:
+        raise ConfigError("Authentik did not create the akadmin user")
     if not secret_file("authentik-admin.password").is_file():
         write_secret("authentik-admin.password", secrets.token_urlsafe(24))
     output = sh("docker", "exec", "-e", f"ADMIN_PASSWORD={read_secret('authentik-admin.password')}",
