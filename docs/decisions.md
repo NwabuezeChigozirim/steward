@@ -171,7 +171,7 @@ Each capability is reviewed before it is built (operator, 2026-11-23): what it d
 | D68 | Workspace upgrades: stale-work alerts (uncommitted or unpushed work older than a set number of days, as a finding and a session-line reminder for that project); `steward project archive` (checksummed tarball in the backup directory, workspace removed only after the operator approves); and a disk report with `steward clean` for rebuildable caches, showing what would go first. |
 | D69 | Not chosen: a check for secret-looking files committed in workspace repositories. |
 
-### hosting platform (coolify, traefik, authentik, private-web)
+### hosting platform (coolify, traefik, authelia (was authentik, D104), private-web)
 
 | # | Decision |
 |---|---|
@@ -275,3 +275,18 @@ The operator decided that a machine may already have a wildcard zone pointed at 
 | # | Decision |
 |---|---|
 | D102 | When `config/platform.json` sets `project_zone`, `steward app create` accepts only a host that is one short name under that zone. It does not buy a domain and it does not call a DNS provider: the wildcard is already configured. The zone and the machine rule that names it live in the machine repository, which `steward apply` appends after capability policy. A machine with no `project_zone` is unchanged. |
+
+## R. Authelia replaces Authentik as the login gate (operator, 2026-12-11)
+
+D104 replaces Authentik with Authelia wherever D4, D71, D72, D93, D96 and D100 name the login gate. The gate stays a capability in the `gate` slot, so the core is unchanged and another gate can still plug in.
+
+| # | Decision |
+|---|---|
+| D104 | The login gate is Authelia, the catalog capability `authelia` in the `gate` slot; `catalog/authentik` is removed and stays in Git history. Authelia runs as one container, `steward-gate` (pinned in `config/platform.json` as `authelia`, about 55 MiB), with a users file and SQLite in `/var/lib/steward/gate` and three generated secrets in the secrets home. Its policy denies by default and asks the owner's password plus a TOTP code or passkey (`two_factor`) for every gated host. The forwardAuth middleware is `steward-gate@file`, which exposure.json's `gate_middleware` names; the sign-in page is a declared public host. Only the operator sets the password (`steward gate passwd`) or reads an enrolment code (`steward gate code`), both refused without a terminal; the hash is PBKDF2-SHA512. `steward gate open/close` keeps the D72 break-glass. D71's per-app access policy becomes the gate's single rule (the `owners` group) until a machine has more than one gate user. Not chosen: Authentik (Postgres and Redis, about 1.5 GB), Tinyauth (younger, fewer features), a login inside each app. |
+
+
+## S. File sharing (operator, 2026-12-11)
+
+| # | Decision |
+|---|---|
+| D105 | The catalog capability `file-share` serves files for download from the internet in three modes: `public` (anyone with an unguessable link), `code` (the link and an 8-character code Steward generates, shown once and stored as a scrypt hash; 5 wrong tries per address per share, 50 in all, per 15 minutes), and `private` (only the gate's owner, at `/me`, routed through `steward-gate`). Shares expire after 7 days unless `--days`, `--until` or `--permanent` says otherwise; files are at most 500 MiB; files are added from the command line by path and copied, never moved. One small standard-library server (`steward-files`, 0.5 CPU, 128 MiB) on one public host with `/me` declared a private path. Each download is logged (time, address, result) for 30 days and counted in `steward share list`. Revoking stops a link at once; deleting a stored copy (`steward share purge`) needs the operator's approval. Not chosen: an upload page, reusing `artifact-delivery` (it needs a gated library and has no codes), and the proxy access log (it keeps only private hosts). |

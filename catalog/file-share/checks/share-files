@@ -1,0 +1,45 @@
+#!/usr/bin/env python3
+# @check    share-files
+# @summary  Every shared file has a record, and old revoked or expired copies are listed
+#
+# Reads the share store (D105): records that do not parse, folders no share
+# explains, active shares whose file is missing, and copies kept more than 30
+# days after their share stopped serving. Deleting a copy is the operator's
+# decision (steward share purge).
+import sys
+from datetime import timedelta
+
+from steward import fileshare as fs
+from steward import paths
+from steward.checks import finding
+from steward.config import ConfigError
+
+try:
+    config = fs.settings()
+    records = fs.shares()
+    stray = fs.orphans()
+except ConfigError as error:
+    finding(str(paths.config_file("file-share")), str(error), "Fix the file")
+    sys.exit(1)
+failed = False
+for folder in stray:
+    failed = True
+    finding(str(folder), "belongs to no share", "Ask the operator, then remove it; it is not served")
+cutoff = fs.now() - timedelta(days=30)
+for record in records:
+    label = f"share {record['id']} ({record['name']})"
+    stored = fs.root() / "files" / record["id"] / record["name"]
+    status = fs.state(record)
+    if status == "active" and not stored.is_file():
+        failed = True
+        finding(label, "is active but its file is missing", f"steward share revoke {record['id']}, then share it again")
+    elif status == "expired" and fs.parse(record["expires"]) < cutoff:
+        failed = True
+        finding(label, f"expired on {record['expires'][:10]} and its copy is still stored",
+                f'Ask the operator, then: steward share purge {record["id"]} --operator-approved "..." '
+                f"(or steward share extend {record['id']} --days N)")
+    elif status == "revoked":
+        failed = True
+        finding(label, "is revoked and its copy is still stored",
+                f'Ask the operator, then: steward share purge {record["id"]} --operator-approved "..."')
+sys.exit(1 if failed else 0)

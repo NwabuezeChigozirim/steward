@@ -6,7 +6,7 @@ config/exposure.json:
      "hosts": [{"host": "app.example.com", "class": "private", "why": "...", "owner": "...", "until": null,
                 "open_paths": [{"path": "/api", "why": "token-protected API"}],
                 "private_paths": ["/admin"], "headers": true}],
-     "gate_middleware": "authentik-forward-auth", "gate_paths": ["/outpost.goauthentik.io"],
+     "gate_middleware": "steward-gate", "gate_paths": [],
      "gate_login_host": "auth.example.com",
      "tailnet_middleware": "steward-tailnet", "headers_middleware": "steward-headers"}
 
@@ -100,8 +100,8 @@ def load() -> dict:
     if duplicates:
         raise ConfigError(f"{path}: hosts declared twice: {', '.join(duplicates)}")
     return {"ports": ports, "hosts": hosts,
-            "gate": data.get("gate_middleware", "authentik-forward-auth"),
-            "gate_paths": data.get("gate_paths", ["/outpost.goauthentik.io"]),
+            "gate": data.get("gate_middleware", "steward-gate"),
+            "gate_paths": data.get("gate_paths", []),
             "gate_login_host": data.get("gate_login_host"),
             "tailnet": data.get("tailnet_middleware", "steward-tailnet"),
             "headers": data.get("headers_middleware", "steward-headers")}
@@ -308,7 +308,7 @@ def outside_problems(config: dict) -> list[tuple[str, str, str]]:
                 problems.append((entry["host"], f"answered {status} over plain HTTP instead of redirecting",
                                  "Make the HTTP route redirect to HTTPS"))
         if entry["class"] == "private":
-            for label, extra in (("", {}), (" with a forged identity header", {"X-authentik-username": "akadmin"})):
+            for label, extra in (("", {}), (" with a forged identity header", {"Remote-User": "operator", "Remote-Groups": "owners"})):
                 status, location, error = probe(url, extra)
                 gated = status in (301, 302, 303, 307, 401, 403) and (
                     status in (401, 403) or not config["gate_login_host"] or config["gate_login_host"] in location)

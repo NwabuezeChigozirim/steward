@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Uninstall authelia: stops the gate, removes its route and declarations. Data and secrets stay.
+Usage: uninstall [--dry-run]"""
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import gate, paths, services  # noqa: E402
+from steward import platform as pf  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+try:
+    config = gate.settings()
+except ConfigError as error:
+    print(f"authelia: {error}", file=sys.stderr)
+    sys.exit(3)
+if "--dry-run" in sys.argv[1:]:
+    print(f"Would stop {gate.CONTAINER}, remove its route, undeclare {config['host']} and the gate settings in "
+          f"exposure.json; {gate.data_dir()} and the gate secrets stay. Private apps lose their gate: "
+          "routers that name steward-gate stop working until another gate fills the slot.")
+    sys.exit(0)
+try:
+    api = pf.Coolify(pf.settings())
+    uuid = services.find_app(api, gate.CONTAINER)
+    if uuid:
+        api.request("POST", f"/applications/{uuid}/stop")
+    services.route_file("gate").unlink(missing_ok=True)
+    if config["host"]:
+        services.undeclare_host(config["host"])
+    path = paths.config_file("exposure")
+    if path.exists():
+        data = json.loads(path.read_text())
+        for key in gate.exposure_settings(config) if config["host"] else ():
+            data.pop(key, None)
+        path.write_text(json.dumps(data, indent=2) + "\n")
+except (ConfigError, OSError) as error:
+    print(f"authelia: {error}", file=sys.stderr)
+    sys.exit(1)
+print(f"Stopped the gate; {gate.data_dir()} and the gate secrets stay.")

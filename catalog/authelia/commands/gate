@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+# @command  gate
+# @summary  Show the login gate, set the owner's password, and break-glass a host
+# @writes   yes
+# @risk     critical
+#
+# Usage: steward gate status
+#        steward gate passwd
+#        steward gate code
+#        steward gate open <host> --for 30m --operator-approved "<...>" [--dry-run]
+#        steward gate close <host>
+#
+# status shows the gate container, its version against the pin, whether the
+# owner has a password and a second factor, and any open break-glass. passwd
+# and code are the operator's, in their own terminal: passwd reads the new
+# password twice without echo and stores only its hash; code prints the newest
+# one-time code Authelia wrote for enrolling an authenticator. Both refuse
+# without a terminal, so an agent never sees either. open adds a
+# higher-priority route without the gate for that host, verifies the host
+# answers without a login, and schedules close; close removes it and verifies
+# the gate is back (D72).
+import getpass
+import re
+import subprocess
+import sys
+import time
+
+from steward import EXIT_FAILED, EXIT_REFUSED, EXIT_USAGE, events, exposure, gate, paths, todos
+from steward import platform as pf
+from steward.config import ConfigError
+
+
+def slug(host: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", host.lower()).strip("-")
+
+
+def breakglass_file(host: str):
+    return exposure.traefik_dynamic_dir() / f"steward-breakglass-{slug(host)}.yaml"
+
+
+def gated(host: str) -> bool:
+    status, _, _ = exposure.probe(f"https://{host}/")
+    return status in (301, 302, 303, 307, 401, 403)
+
+
+def operator_terminal(what: str) -> None:
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        raise PermissionError(f"{what} is the operator's: run it yourself in a terminal, not through an agent")
+
+
+def main(args: list[str]) -> int:
+    words = [a for a in args if not a.startswith("--")]
+    value = lambda flag: next((args[i + 1] for i, a in enumerate(args) if a == flag and i + 1 < len(args)), None)
+    operator, dry_run = value("--operator-approved"), "--dry-run" in args
+    words = [w for w in words if w not in (operator, value("--for"))]
+    try:
+        config = gate.settings()
+        if words == ["status"]:
+            running = pf.image_tag(gate.CONTAINER)
+            enrolled = gate.totp_enrolled(config["owner"])
+            print(f"  gate       {gate.CONTAINER} {running or 'not running'} (pin {gate.pin()})")
+            print(f"  sign-in    https://{config['host']}" if config["host"] else "  sign-in    host not set")
+            print(f"  owner      {config['owner']}: password {'set' if gate.owner_enabled(config['owner']) else 'NOT SET'}"
+                  f", second factor {'enrolled' if enrolled else 'NOT ENROLLED' if enrolled is False else 'unknown'}")
+            files = sorted(exposure.traefik_dynamic_dir().glob("steward-breakglass-*.yaml"))
+            print("\n".join(f"  OPEN       {f.name}" for f in files) or "  No host has its gate opened by Steward.")
+            return 0
+        if words == ["passwd"]:
+            operator_terminal("steward gate passwd")
+            first = getpass.getpass(f"New password for {config['owner']} (12 characters or more): ")
+            if first != getpass.getpass("Again: "):
+                raise ConfigError("the two passwords differ; nothing changed")
+            text = gate.render_users(config["owner"], config["owner_email"], gate.hash_password(first))
+            target = gate.users_file()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_name(".users.yml.tmp")
+            temporary.write_text(text)
+            temporary.chmod(0o600)
+            temporary.replace(target)
+            events.record_anywhere("manual", "operator", f"gate password set for {config['owner']}")
+            print(f"Set the password for {config['owner']}. Sign in at https://{config['host']} and add an "
+                  "authenticator; steward gate code shows the confirmation code.")
+            return 0
+        if words == ["code"]:
+            operator_terminal("steward gate code")
+            notes = gate.data_dir() / "notification.txt"
+            if not notes.is_file():
+                raise ConfigError("the gate has not sent a code yet; start adding an authenticator on the sign-in page")
+            print(notes.read_text().strip()[-1500:])
+            return 0
+        if len(words) == 2 and words[0] == "close":
+            host = words[1]
+            breakglass_file(host).unlink(missing_ok=True)
+            time.sleep(3)
+            back = gated(host)
+            events.record_anywhere("manual", todos.current_agent(), f"gate closed for {host}; gated again: {back}")
+            print(f"Closed the break-glass for {host}." + ("" if back else " WARNING: the host still answers without a login."))
+            return 0 if back else EXIT_FAILED
+        if len(words) == 2 and words[0] == "open":
+            if not operator:
+                raise ConfigError("this opens a host without the login gate; give --operator-approved")
+            host, duration = words[1], value("--for") or "30m"
+            match = re.fullmatch(r"(\d+)(m|h)", duration)
+            if not match or not 1 <= int(match.group(1)) * (60 if match.group(2) == "h" else 1) <= 240:
+                raise ConfigError("--for takes minutes or hours, up to 4 hours (for example 30m)")
+            routes, _ = exposure.live_routes()
+            gated_routes = [r for r in routes if host.lower() in r.hosts and r.https and r.service and r.has(gate.MIDDLEWARE)]
+            if not gated_routes:
+                raise ConfigError(f"no gated route found for {host}")
+            route = gated_routes[0]
+            service = route.service if "@" in route.service else route.service + (
+                "@docker" if route.source.startswith("container:") else "@file")
+            paths_rule = "".join(f" && PathPrefix(`{p}`)" for p in route.paths[:1])
+            content = ("# Steward break-glass (D72): opened " + time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime()) +
+                       f" for {duration}; removed by steward gate close.\nhttp:\n  routers:\n"
+                       f"    steward-breakglass-{slug(host)}:\n      rule: Host(`{host}`){paths_rule}\n      entryPoints:\n"
+                       f"        - https\n      service: {service}\n      priority: 10000\n      tls:\n"
+                       "        certResolver: letsencrypt\n")
+            if dry_run:
+                print(f"Would write {breakglass_file(host)}:\n{content}and close it after {duration}")
+                return 0
+            breakglass_file(host).write_text(content)
+            minutes = int(match.group(1)) * (60 if match.group(2) == "h" else 1)
+            subprocess.run(["systemd-run", "--quiet", f"--unit=steward-gate-close-{slug(host)}",
+                            f"--on-active={minutes * 60}", str(paths.framework_root() / "bin" / "steward"), "gate",
+                            "close", host], capture_output=True)
+            events.record_anywhere("manual", todos.current_agent(), f"gate opened for {host} for {duration}; "
+                                   f"approval: {operator}")
+            print(f"Opened {host} without the login gate for {duration}. It closes itself; close sooner with "
+                  f"steward gate close {host}.")
+            return 0
+        print("steward gate: usage: steward gate status | passwd | code | open <host> --for 30m | close <host>",
+              file=sys.stderr)
+        return EXIT_USAGE
+    except PermissionError as error:
+        print(f"steward gate: {error}", file=sys.stderr)
+        return EXIT_REFUSED
+    except (ConfigError, OSError) as error:
+        print(f"steward gate: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

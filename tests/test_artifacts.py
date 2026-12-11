@@ -101,7 +101,7 @@ class ShareTest(ArtifactCase):
 
     def problems(self):
         routes, _ = exposure.routes_from_files(self.dynamic)
-        gated = exposure.Route("https-0-lib", "container:lib", [HOST], [], ["https"], ["authentik-forward-auth@file"], 0)
+        gated = exposure.Route("https-0-lib", "container:lib", [HOST], [], ["https"], ["steward-gate@file"], 0)
         return exposure.evaluate(exposure.load(), [gated, *routes], date.today())
 
     def test_share_opens_exactly_one_folder_until_it_expires(self):
@@ -110,7 +110,7 @@ class ShareTest(ArtifactCase):
         self.assertEqual(linked.stat().st_ino, (self.library / "shop" / "app.apk").stat().st_ino)
         route = af.route_file(entry["token"]).read_text()
         self.assertIn(f"Host(`{HOST}`) && PathPrefix(`/_share/{entry['token']}/`)", route)
-        self.assertNotIn("authentik", route)
+        self.assertNotIn("steward-gate", route)
         self.assertEqual(self.problems(), [])
         self.assertEqual(af.leftover_shares(self.config), [])
         later = time.time() + 25 * 3600

@@ -6,8 +6,8 @@
 #
 # Usage: steward private-web labels <app-uuid> <host> <port>
 #
-# Every https router carries the gate middleware; the gate's own outpost path is
-# routed to the outpost at a higher priority. steward app create uses the same
+# Every https router carries the gate middleware (steward-gate, D104); plain
+# http only redirects. steward app create uses the same
 # labels for private apps; this prints them for an existing app.
 import sys
 

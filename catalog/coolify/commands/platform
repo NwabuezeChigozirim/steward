@@ -11,8 +11,9 @@
 #
 # Versions are pinned in config/platform.json (D70). update backs up Coolify's
 # database, runs Coolify's own upgrade script for that exact version, checks
-# the API reports it, and records the new pin. Traefik and Authentik are
-# updated through their Compose definitions; status shows any drift.
+# the API reports it, and records the new pin. Traefik is updated through its
+# Compose definition and the Authelia gate by changing its pin and running its
+# install again; status shows any drift.
 # ready repeats the install's operator steps and exits 3 while any remain.
 import json
 import subprocess

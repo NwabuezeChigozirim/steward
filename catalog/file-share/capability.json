@@ -1,0 +1,7 @@
+{
+  "_note": "Files downloadable by link, link and code, or only the owner through the gate (D105).",
+  "name": "file-share",
+  "summary": "Share files for download: by link, by link and code, or only with the owner",
+  "requires": ["coolify", "traefik", "authelia"],
+  "settings": ["file-share", "gate", "platform"]
+}

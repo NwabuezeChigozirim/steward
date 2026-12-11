@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+# @check    gate-logins
+# @summary  The gate runs its pinned version; its owner has a password and a second factor
+#
+# Reads the gate's own files: the container's image tag against the pin, the
+# owner's entry in the users file, and the owner's TOTP device or passkey in
+# the gate's database. Its access policy is two_factor by configuration (D104).
+import sys
+
+from steward import gate, live, paths
+from steward import platform as pf
+from steward.checks import finding, skip
+from steward.config import ConfigError
+
+try:
+    config = gate.settings()
+    live.run(["docker", "ps", "-q"])
+except ConfigError as error:
+    finding(str(paths.config_file("gate")), str(error), "Fix the file")
+    sys.exit(1)
+except live.Unavailable as error:
+    skip(str(error))
+failed = False
+running, pin = pf.image_tag(gate.CONTAINER), gate.pin()
+if running is None:
+    failed = True
+    finding(gate.CONTAINER, "is not running, so every private app refuses visitors",
+            "steward capability enable authelia (its install is safe to run again)")
+elif running != pin:
+    failed = True
+    finding(gate.CONTAINER, f"runs {running} but is pinned to {pin}", "Update on purpose, or correct the pin")
+if not gate.owner_enabled(config["owner"]):
+    failed = True
+    finding(f"gate owner {config['owner']}", "has no password, so nobody can sign in",
+            "The operator runs steward gate passwd in their own terminal")
+elif gate.totp_enrolled(config["owner"]) is False:
+    failed = True
+    finding(f"gate owner {config['owner']}", "has no authenticator app or passkey yet",
+            f"The operator signs in at https://{config['host']} and adds one (steward gate code shows the code)")
+sys.exit(1 if failed else 0)
