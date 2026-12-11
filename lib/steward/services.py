@@ -134,13 +134,23 @@ def route_file(name: str) -> Path:
 def apply_route(name: str, content: str | None, hosts: list[str], dry_run: bool = False) -> safeapply.Outcome | list[str]:
     """Install (or with content None remove) a Steward route file with safe-apply, verifying from outside only
     the hosts this route serves, so an unrelated broken app does not roll back this change."""
-    def verify() -> list[str]:
+    def check() -> list[str]:
         try:
             config = exposure.load()
         except ConfigError as error:
             return [str(error)]
         mine = [h for h in config["hosts"] if h["host"] in hosts]
         return [f"{s}: {p}" for s, p, _ in exposure.outside_problems({**config, "hosts": mine})]
+
+    def verify() -> list[str]:
+        # A new host answers with the proxy's self-signed certificate until Let's Encrypt has issued its own.
+        deadline = time.time() + 150
+        while True:
+            problems = check()
+            if not problems or time.time() > deadline or not all(
+                    "CERTIFICATE_VERIFY_FAILED" in p or "certificate" in p.lower() for p in problems):
+                return problems
+            time.sleep(10)
     plan = safeapply.Plan(name=f"route-{name}", files={route_file(name): content}, verify=verify, revert_after=300)
     if dry_run:
         return safeapply.describe(plan)
