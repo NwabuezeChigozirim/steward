@@ -5,4 +5,4 @@
 - The agent token is full permission, including root, delete, and read:sensitive. That widens the blast radius and was an explicit operator choice.
 - One file, `coolify-api.token`, serves the API and MCP. The operator recreates it in the Coolify UI. The first token expires in 90 days.
 - Platform updates only with `steward platform update` and the operator's approval. Auto-update stays off.
-- The dashboard and `/mcp` stay on the private or tailnet HTTPS host, or on loopback for an agent on this machine. Allowed IPs stay localhost and the tailnet. Do not publish a public admin URL.
+- The dashboard is the public HTTPS host named by `coolify_admin_host`, declared public in exposure.json. Two-factor authentication stays on. The API and `/mcp` stay on loopback. Coolify's allowed-IP list stays empty. The Coolify container publishes no port on a public address.

@@ -3,8 +3,8 @@
 # @summary  Coolify is pinned, never updates itself, has 2FA, and exposes no raw admin port
 #
 # The running Coolify version matches its pin and auto-update is off. Every account
-# has two-factor login. Allowed IPs are localhost and the tailnet. The Coolify
-# container publishes no port on a public address. Findings name the install steps.
+# has two-factor login. Allowed IPs are empty so the public admin host is reachable.
+# The Coolify container publishes no port on a public address. Findings name the install steps.
 import sys
 
 from steward import coolify
@@ -18,7 +18,8 @@ try:
 except ConfigError as error:
     finding("config/platform.json", str(error), "Fix the file")
     sys.exit(1)
-admin_subjects = {"coolify", "coolify database", "coolify admin", "coolify 2FA", "coolify allowed IPs"}
+admin_subjects = {"coolify", "coolify database", "coolify admin", "coolify 2FA", "coolify allowed IPs",
+                  "coolify admin host"}
 failed = False
 for item in coolify.doctor_findings(state):
     if item["subject"] not in admin_subjects:
@@ -50,5 +51,5 @@ if state["running"]:
                 failed = True
                 finding(f"{config['coolify_container']} port {port}",
                         f"is published on {host_ip}, bypassing the login gate",
-                        "Unpublish it or bind it to 127.0.0.1; reach the dashboard through its gated host or the tailnet")
+                        "Unpublish it or bind it to 127.0.0.1; reach the dashboard through coolify_admin_host")
 sys.exit(1 if failed else 0)

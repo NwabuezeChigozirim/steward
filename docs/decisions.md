@@ -10,6 +10,8 @@ D101, recorded on 2026-11-25, adds the operator sign-in walkthrough to bootstrap
 
 D102, recorded on 2026-11-25, keeps a machine's project hostname zone in that machine's repository. The framework accepts a host under `project_zone` and does not name the zone.
 
+D103, recorded on 2026-11-26, narrows the Coolify sentence in D71. The dashboard is one declared public HTTPS host. Two-factor authentication stays. The tailnet is not required for Coolify. The exposure tailnet class stays.
+
 "Operator" is the person who gives the agents their instructions. "Machine" is a server that Steward runs on.
 
 ## A. Goal and scope
@@ -275,6 +277,14 @@ The operator decided that a machine may already have a wildcard zone pointed at 
 | # | Decision |
 |---|---|
 | D102 | When `config/platform.json` sets `project_zone`, `steward app create` accepts only a host that is one short name under that zone. It does not buy a domain and it does not call a DNS provider: the wildcard is already configured. The zone and the machine rule that names it live in the machine repository, which `steward apply` appends after capability policy. A machine with no `project_zone` is unchanged. |
+
+## Q. Coolify admin is a public host (operator, 2026-11-26)
+
+The operator reached Coolify at one public HTTPS hostname and protected it with Coolify two-factor authentication. Tailscale is not installed. D71's Coolify sentence, which sent admin dashboards through a gated host or the tailnet class, is too narrow for that choice. The exposure tailnet class stays for other hosts.
+
+| # | Decision |
+|---|---|
+| D103 | The Coolify dashboard is the public HTTPS host named by `coolify_admin_host` in `config/platform.json`, declared `public` in `exposure.json`. Coolify two-factor authentication stays required. The Coolify API and MCP stay on loopback. Coolify's allowed-IP list is empty, which in Coolify means anywhere, so the public admin URL is reachable. The tailnet ranges are not written. The Coolify container publishes no port on a public address; those ports stay on `127.0.0.1`. `doctor` checks the host, the empty allowlist, two-factor authentication, and the raw ports. |
 
 ## R. Authelia replaces Authentik as the login gate (operator, 2026-12-11)
 

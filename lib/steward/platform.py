@@ -4,11 +4,12 @@ config/platform.json:
 
     {"coolify_api": "http://127.0.0.1:8000/api/v1", "coolify_token": "coolify-api.token",
      "coolify_mcp_url": "http://127.0.0.1:8000/mcp",
+     "coolify_admin_host": "coolify.example.com",
      "coolify_container": "coolify", "coolify_db": "coolify-db", "proxy_container": "coolify-proxy",
      "proxy_compose": "/data/coolify/proxy/docker-compose.yml",
      "gate_container": "steward-gate",
      "pins": {"coolify": "4.7.6", "traefik": "v3.6", "authelia": "4.39.28"},
-     "coolify_allowed_ips": ["127.0.0.1", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48"],
+     "coolify_allowed_ips": [],
      "docker_note": null, "coolify_install_verified": null, "project_zone": "apps.example.com"}
 
 coolify_token names a file in the secrets home. API responses are reduced to SAFE_FIELDS before anything
@@ -30,11 +31,11 @@ from pathlib import Path
 from steward import agents, paths
 from steward.config import ConfigError, read_optional
 
-KEYS = {"coolify_api", "coolify_token", "coolify_mcp_url", "coolify_container", "coolify_db", "proxy_container",
-        "proxy_compose", "gate_container", "pins", "coolify_allowed_ips",
-        "docker_note", "coolify_install_verified", "project_zone"}
-# Localhost and the Tailscale CGNAT ranges. An empty Coolify allowlist means anywhere, which is not this list.
-DEFAULT_ALLOWED_IPS = ["127.0.0.1", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+KEYS = {"coolify_api", "coolify_token", "coolify_mcp_url", "coolify_admin_host", "coolify_container", "coolify_db",
+        "proxy_container", "proxy_compose", "gate_container", "pins", "coolify_allowed_ips", "docker_note",
+        "coolify_install_verified", "project_zone"}
+# An empty Coolify allowlist means anywhere (D103). The public admin host is the control surface, with 2FA.
+DEFAULT_ALLOWED_IPS = []
 LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 SAFE_FIELDS = ("uuid", "name", "fqdn", "docker_registry_image_name", "docker_registry_image_tag", "status",
                "limits_cpus", "limits_memory", "ports_exposes", "ports_mappings", "health_check_enabled",
@@ -49,7 +50,7 @@ def settings() -> dict:
                 "coolify_mcp_url": "", "coolify_container": "coolify", "coolify_db": "coolify-db",
                 "proxy_container": "coolify-proxy", "proxy_compose": "/data/coolify/proxy/docker-compose.yml",
                 "gate_container": "steward-gate", "pins": {},
-                "coolify_allowed_ips": list(DEFAULT_ALLOWED_IPS), "docker_note": None,
+                "coolify_admin_host": None, "coolify_allowed_ips": list(DEFAULT_ALLOWED_IPS), "docker_note": None,
                 "coolify_install_verified": None, "project_zone": None}
     data = {**defaults, **data}
     if not isinstance(data["pins"], dict) or set(data["pins"]) - set(COMPONENTS) or not all(
@@ -60,8 +61,10 @@ def settings() -> dict:
     if data["coolify_mcp_url"] and not agents.valid_http_mcp_url(data["coolify_mcp_url"]):
         raise ConfigError(f"{path}: coolify_mcp_url must be https://<host>/mcp or http://loopback/mcp")
     ips = data["coolify_allowed_ips"]
-    if not isinstance(ips, list) or not ips or not all(isinstance(item, str) and item.strip() for item in ips):
+    if not isinstance(ips, list) or not all(isinstance(item, str) and item.strip() for item in ips):
         raise ConfigError(f"{path}: coolify_allowed_ips must be a list of addresses or CIDRs")
+    if data["coolify_admin_host"] is not None:
+        data["coolify_admin_host"] = hostname(data["coolify_admin_host"], f"{path}: coolify_admin_host")
     for key in ("docker_note", "coolify_install_verified"):
         if data[key] is not None and (not isinstance(data[key], str) or not data[key].strip()):
             raise ConfigError(f"{path}: {key} must be text or null")

@@ -17,7 +17,8 @@ try:
 except ConfigError as error:
     finding("config/platform.json", str(error), "Fix the file")
     sys.exit(1)
-admin_subjects = {"coolify", "coolify database", "coolify admin", "coolify 2FA", "coolify allowed IPs"}
+admin_subjects = {"coolify", "coolify database", "coolify admin", "coolify 2FA", "coolify allowed IPs",
+                  "coolify admin host"}
 failed = False
 for item in coolify.doctor_findings(state):
     if item["subject"] in admin_subjects:
