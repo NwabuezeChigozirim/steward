@@ -39,7 +39,17 @@ class FakeCoolify(BaseHTTPRequestHandler):
             self.answer(self.apps[self.path.rsplit("/", 1)[1]])
         elif self.path.startswith("/api/v1/deployments/"):
             self.answer({"status": self.statuses.pop(0) if self.statuses else "finished", "logs": SECRET})
-        elif self.path.startswith("/api/v1/deploy?"):
+        elif self.path.startswith("/api/v1/deploy"):
+            self.send_response(405)  # Coolify 4.7: deploying is a POST
+            self.end_headers()
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.calls.append(("POST", self.path, body))
+        if self.path == "/api/v1/deploy" and body.get("uuid") and body.get("force") is False:
             self.answer({"deployments": [{"deployment_uuid": "d1", "message": "queued",
                                           "manual_webhook_secret_github": SECRET}]})
         else:

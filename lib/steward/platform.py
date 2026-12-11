@@ -171,7 +171,8 @@ class Coolify:
         self.request("PATCH", f"/applications/{uuid}", fields)
 
     def deploy(self, uuid: str) -> str:
-        result = self.request("GET", f"/deploy?uuid={uuid}&force=false")
+        # Coolify 4.7 answers 405 to GET /deploy; deploying is a POST.
+        result = self.request("POST", "/deploy", {"uuid": uuid, "force": False})
         deployments = result.get("deployments") if isinstance(result, dict) else None
         if not deployments or not deployments[0].get("deployment_uuid"):
             raise ConfigError("Coolify did not return a deployment id")
