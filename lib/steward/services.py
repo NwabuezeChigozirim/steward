@@ -143,12 +143,12 @@ def apply_route(name: str, content: str | None, hosts: list[str], dry_run: bool 
         return [f"{s}: {p}" for s, p, _ in exposure.outside_problems({**config, "hosts": mine})]
 
     def verify() -> list[str]:
-        # A new host answers with the proxy's self-signed certificate until Let's Encrypt has issued its own.
+        # The proxy reloads route files a few seconds after they change, and a new host answers with the proxy's
+        # self-signed certificate until Let's Encrypt has issued its own. Keep checking before rolling back.
         deadline = time.time() + 150
         while True:
             problems = check()
-            if not problems or time.time() > deadline or not all(
-                    "CERTIFICATE_VERIFY_FAILED" in p or "certificate" in p.lower() for p in problems):
+            if not problems or time.time() > deadline:
                 return problems
             time.sleep(10)
     plan = safeapply.Plan(name=f"route-{name}", files={route_file(name): content}, verify=verify, revert_after=300)
