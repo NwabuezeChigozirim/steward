@@ -37,8 +37,12 @@ def ensure_app(api: pf.Coolify, *, name: str, image: str, tag: str, port: int, c
                                      "docker_registry_image_tag": tag, "ports_exposes": str(port), "name": name,
                                      "domains": "", "instant_deploy": False, "limits_cpus": str(cpus),
                                      "limits_memory": f"{memory_mib}m"})
+    # Coolify invents an sslip.io domain for a new app even when asked for none, and that domain is routed
+    # straight to the container, around Steward's route and its gate. Clear it every time.
     api.update(uuid, {"docker_registry_image_tag": tag, "limits_cpus": str(cpus), "limits_memory": f"{memory_mib}m",
-                      "is_consistent_container_name_enabled": True, "custom_internal_name": name})
+                      "is_consistent_container_name_enabled": True, "custom_internal_name": name, "domains": ""})
+    if api.application(uuid).get("fqdn"):
+        raise ConfigError(f"Coolify kept an automatic domain on {name}; clear it before deploying")
     return uuid, created
 
 
@@ -134,13 +138,23 @@ def route_file(name: str) -> Path:
 def apply_route(name: str, content: str | None, hosts: list[str], dry_run: bool = False) -> safeapply.Outcome | list[str]:
     """Install (or with content None remove) a Steward route file with safe-apply, verifying from outside only
     the hosts this route serves, so an unrelated broken app does not roll back this change."""
-    def verify() -> list[str]:
+    def check() -> list[str]:
         try:
             config = exposure.load()
         except ConfigError as error:
             return [str(error)]
         mine = [h for h in config["hosts"] if h["host"] in hosts]
         return [f"{s}: {p}" for s, p, _ in exposure.outside_problems({**config, "hosts": mine})]
+
+    def verify() -> list[str]:
+        # The proxy reloads route files a few seconds after they change, and a new host answers with the proxy's
+        # self-signed certificate until Let's Encrypt has issued its own. Keep checking before rolling back.
+        deadline = time.time() + 150
+        while True:
+            problems = check()
+            if not problems or time.time() > deadline:
+                return problems
+            time.sleep(10)
     plan = safeapply.Plan(name=f"route-{name}", files={route_file(name): content}, verify=verify, revert_after=300)
     if dry_run:
         return safeapply.describe(plan)

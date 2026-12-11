@@ -72,7 +72,7 @@ def main() -> int:
         services.ensure_mounts(api, uuid, [(fs.root(), "/data", True),
                                            (paths.secrets_root() / fs.COOKIE_SECRET, "/secrets/" + fs.COOKIE_SECRET,
                                             False)])
-        services.ensure_env(api, uuid, {"OWNER": owner, "KEY_FILE": "/secrets/" + fs.COOKIE_SECRET})
+        services.ensure_env(api, uuid, {"OWNER": owner, "HOST": config["host"], "KEY_FILE": "/secrets/" + fs.COOKIE_SECRET})
         problems = services.deploy(api, uuid, fs.CONTAINER)
         if problems:
             raise ConfigError("the file server did not start: " + "; ".join(problems))

@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import threading
+import time
 import unittest
 from datetime import timedelta
 from http.server import ThreadingHTTPServer
@@ -130,6 +131,7 @@ class ServerTest(ShareCase):
         super().setUp()
         os.environ["DATA"] = str(fs.root())
         os.environ["OWNER"] = "operator"
+        os.environ["HOST"] = HOST
         spec = importlib.util.spec_from_file_location("share_server", ROOT / "catalog" / "file-share" / "server" / "server.py")
         self.server_module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.server_module)
@@ -142,7 +144,7 @@ class ServerTest(ShareCase):
     def tearDown(self):
         self.httpd.shutdown()
         self.httpd.server_close()
-        for key in ("DATA", "OWNER"):
+        for key in ("DATA", "OWNER", "HOST"):
             os.environ.pop(key, None)
         super().tearDown()
 
@@ -157,6 +159,10 @@ class ServerTest(ShareCase):
         self.assertEqual((status, body), (200, b"apk bytes"))
         self.assertIn("attachment", headers["Content-Disposition"])
         self.assertEqual(headers["Content-Type"], "application/vnd.android.package-archive")
+        for _ in range(50):  # the server logs a download after the last byte is sent
+            if fs.counts():
+                break
+            time.sleep(0.05)
         self.assertEqual(fs.counts(), {self.public["id"]: 1})
         self.assertEqual(self.request("GET", "/s/nonexistent-token-123")[0], 404)
 
@@ -177,12 +183,16 @@ class ServerTest(ShareCase):
         self.assertEqual(self.request("POST", path, f"code={self.code}", form)[0], 429)
 
     def test_owner_pages_need_the_gate_header(self):
+        gate = {"X-Forwarded-Host": HOST, "X-Forwarded-Proto": "https"}
         self.assertEqual(self.request("GET", "/me/")[0], 401)
-        self.assertEqual(self.request("GET", "/me/", headers={"Remote-User": "someone"})[0], 401)
-        status, _, body = self.request("GET", "/me/", headers={"Remote-User": "operator"})
+        self.assertEqual(self.request("GET", "/me/", headers={**gate, "Remote-User": "someone"})[0], 401)
+        for other in ({"X-Forwarded-Host": "x.sslip.io", "X-Forwarded-Proto": "http"},
+                      {"X-Forwarded-Host": HOST, "X-Forwarded-Proto": "http"}, {}):
+            self.assertEqual(self.request("GET", "/me/", headers={**other, "Remote-User": "operator"})[0], 401)
+        status, _, body = self.request("GET", "/me/", headers={**gate, "Remote-User": "operator"})
         self.assertEqual(status, 200)
         self.assertIn(self.private["id"].encode(), body)
-        self.assertEqual(self.request("GET", f"/me/{self.private['id']}", headers={"Remote-User": "operator"})[2],
+        self.assertEqual(self.request("GET", f"/me/{self.private['id']}", headers={**gate, "Remote-User": "operator"})[2],
                          b"apk bytes")
         self.assertEqual(self.request("GET", f"/s/{self.private['token']}")[0], 404)
 
