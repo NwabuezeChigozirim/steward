@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, quote
 
 DATA = Path(os.environ.get("DATA", "/data"))
 OWNER = os.environ.get("OWNER", "operator")
+HOST = os.environ.get("HOST", "")
 KEY = Path(os.environ.get("KEY_FILE", "/secrets/file-share-cookie-key")).read_bytes().strip() \
     if Path(os.environ.get("KEY_FILE", "/secrets/file-share-cookie-key")).is_file() else os.urandom(32)
 ATTEMPTS, WINDOW, COOKIE_SECONDS = 5, 15 * 60, 3600
@@ -251,7 +252,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def owner(self, path: str) -> None:
         # The /me router runs through the login gate, which sets Remote-User; anything else is refused.
-        if self.headers.get("Remote-User") != OWNER:
+        # Only through the gated router: the configured host over https. Any other way in (an automatic domain,
+        # plain http) is refused even with a Remote-User header, because only the gate may set that header.
+        via_gate = (not HOST or (self.headers.get("X-Forwarded-Host", "").split(":")[0] == HOST
+                                 and self.headers.get("X-Forwarded-Proto") == "https"))
+        if not via_gate or self.headers.get("Remote-User") != OWNER:
             return self.page(401, "Sign in", "<h1>Sign in required</h1>")
         rest = path[len("/me"):].strip("/")
         live = [r for r in records() if active(r)]

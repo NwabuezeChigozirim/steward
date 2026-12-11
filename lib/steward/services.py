@@ -37,8 +37,12 @@ def ensure_app(api: pf.Coolify, *, name: str, image: str, tag: str, port: int, c
                                      "docker_registry_image_tag": tag, "ports_exposes": str(port), "name": name,
                                      "domains": "", "instant_deploy": False, "limits_cpus": str(cpus),
                                      "limits_memory": f"{memory_mib}m"})
+    # Coolify invents an sslip.io domain for a new app even when asked for none, and that domain is routed
+    # straight to the container, around Steward's route and its gate. Clear it every time.
     api.update(uuid, {"docker_registry_image_tag": tag, "limits_cpus": str(cpus), "limits_memory": f"{memory_mib}m",
-                      "is_consistent_container_name_enabled": True, "custom_internal_name": name})
+                      "is_consistent_container_name_enabled": True, "custom_internal_name": name, "domains": ""})
+    if api.application(uuid).get("fqdn"):
+        raise ConfigError(f"Coolify kept an automatic domain on {name}; clear it before deploying")
     return uuid, created
 
 
