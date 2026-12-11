@@ -35,6 +35,10 @@ class FakeCoolify(BaseHTTPRequestHandler):
         self.calls.append(("GET", self.path, self.headers.get("Authorization")))
         if self.path == "/api/v1/applications":
             self.answer(list(self.apps.values()))
+        elif self.path.endswith("/storages"):
+            self.answer({"persistent_storages": [], "file_storages": [
+                {"uuid": "s1", "mount_path": "/config", "fs_path": "/srv/x", "is_directory": True,
+                 "content": SECRET, "resource_id": 3}]})
         elif self.path.startswith("/api/v1/applications/"):
             self.answer(self.apps[self.path.rsplit("/", 1)[1]])
         elif self.path.startswith("/api/v1/deployments/"):
@@ -166,6 +170,12 @@ class CoolifyApiTest(PlatformCase):
         self.assertNotIn("private_key_id", everything)
         self.assertEqual(self.api.applications()[0]["name"], "shop")
         self.assertEqual(FakeCoolify.calls[0][2], "Bearer token-value")
+
+    def test_storage_listing_keeps_paths_and_drops_content(self):
+        result = self.api.request("GET", "/applications/a1/storages")
+        self.assertEqual(result["file_storages"], [{"uuid": "s1", "mount_path": "/config", "fs_path": "/srv/x",
+                                                    "is_directory": True}])
+        self.assertNotIn(SECRET, json.dumps(result))
 
     def test_deploy_success(self):
         ok, steps = pf.deploy_with_rollback(self.api, "a1", "1.1", lambda app: [])

@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 import threading
+import time
 import unittest
 from datetime import timedelta
 from http.server import ThreadingHTTPServer
@@ -157,6 +158,10 @@ class ServerTest(ShareCase):
         self.assertEqual((status, body), (200, b"apk bytes"))
         self.assertIn("attachment", headers["Content-Disposition"])
         self.assertEqual(headers["Content-Type"], "application/vnd.android.package-archive")
+        for _ in range(50):  # the server logs a download after the last byte is sent
+            if fs.counts():
+                break
+            time.sleep(0.05)
         self.assertEqual(fs.counts(), {self.public["id"]: 1})
         self.assertEqual(self.request("GET", "/s/nonexistent-token-123")[0], 404)
 

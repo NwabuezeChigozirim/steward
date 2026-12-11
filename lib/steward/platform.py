@@ -145,6 +145,11 @@ class Coolify:
         result = json.loads(text)
         if isinstance(result, list):
             return [safe(r) if isinstance(r, dict) else r for r in result]
+        if isinstance(result, dict) and {"file_storages", "persistent_storages"} & set(result):
+            # Storage listings: only where things are mounted, never a file's content.
+            keep = ("uuid", "name", "mount_path", "fs_path", "is_directory", "is_host_file")
+            return {key: [{k: s[k] for k in keep if k in s} for s in result.get(key) or [] if isinstance(s, dict)]
+                    for key in ("file_storages", "persistent_storages")}
         if isinstance(result, dict) and isinstance(result.get("deployments"), list):
             return {"deployments": [safe(d) for d in result["deployments"]]}
         return safe(result) if isinstance(result, dict) else result
