@@ -1,6 +1,5 @@
 """Coolify install decisions: HTTP MCP, the exact pin, one token, and the operator steps."""
 
-import ipaddress
 import json
 import os
 import stat
@@ -29,15 +28,13 @@ class DecisionTest(unittest.TestCase):
         self.assertTrue(coolify.script_ok(b"#!/bin/bash\ninstall_docker\ncdn.coollabs.io/coolify\n"))
         self.assertFalse(coolify.script_ok(b"#!/bin/bash\necho latest\n"))
 
-    def test_allowed_ips_are_localhost_and_tailnet_only(self):
-        inside = str(ipaddress.ip_address(int(ipaddress.ip_address("100.64.0.0")) + 261))
-        for ok in ("127.0.0.1", "::1", "100.64.0.0/10", inside, "fd7a:115c:a1e0::/48"):
-            self.assertTrue(coolify.ip_permitted(ok), ok)
-        for bad in ("0.0.0.0", "0.0.0.0/0", "203.0.113.10", "192.0.2.0/8", ""):
-            self.assertFalse(coolify.ip_permitted(bad), bad)
-        self.assertTrue(coolify.allowed_ips_bad(""))
-        self.assertTrue(coolify.allowed_ips_bad("127.0.0.1,203.0.113.10"))
-        self.assertFalse(coolify.allowed_ips_bad(",".join(pf.DEFAULT_ALLOWED_IPS)))
+    def test_allowed_ips_are_empty_for_the_public_admin_host(self):
+        self.assertFalse(coolify.allowed_ips_bad(None))
+        self.assertFalse(coolify.allowed_ips_bad(""))
+        self.assertFalse(coolify.allowed_ips_bad("   "))
+        self.assertTrue(coolify.allowed_ips_bad("127.0.0.1,::1,100.64.0.0/10"))
+        self.assertTrue(coolify.allowed_ips_bad("0.0.0.0/0"))
+        self.assertEqual(pf.DEFAULT_ALLOWED_IPS, [])
 
     def test_fresh_install_lists_the_operator_steps(self):
         state = coolify.blank_state(pin="4.7.6", root=False, running=None)
@@ -194,9 +191,9 @@ class EnableTest(unittest.TestCase):
                                   extra_env={"STEWARD_HOME": str(ROOT)})
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         self.assertIn("4.7.6", result.stdout)
-        bash_line = next(line for line in result.stdout.splitlines() if line.startswith("Would run") or "bash " in line)
-        self.assertIn("4.7.6", bash_line)
-        self.assertNotIn("latest", bash_line)
+        pin_line = next(line for line in result.stdout.splitlines() if "bash " in line or line.startswith("Would leave"))
+        self.assertIn("4.7.6", pin_line)
+        self.assertNotIn("latest", pin_line)
         self.assertNotIn("coolify", json.loads((self.machine.etc / "machine.json").read_text())["capabilities"])
         refused = self.machine.run("capability", "enable", "coolify", "--pin", "latest",
                                    extra_env={"STEWARD_HOME": str(ROOT)})

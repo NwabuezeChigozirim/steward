@@ -5,7 +5,6 @@ The agent token is full permission, including root, delete, and read:sensitive. 
 blast radius and was an explicit operator choice. One file, coolify-api.token, serves the API and MCP.
 """
 
-import ipaddress
 import json
 import os
 import re
@@ -16,7 +15,7 @@ import urllib.request
 from datetime import date
 from pathlib import Path
 
-from steward import agents, events, live, paths, todos
+from steward import agents, events, exposure, live, paths, todos
 from steward import platform as pf
 from steward import secretsindex as index
 from steward.config import ConfigError
@@ -101,9 +100,12 @@ FIX = {
         "Claude Code, Codex, and Cursor."
     ),
     "allowed_ips": (
-        "Keep Coolify Allowed IPs to localhost and the tailnet only: "
-        "127.0.0.1, ::1, 100.64.0.0/10, fd7a:115c:a1e0::/48. "
-        "Do not use an empty list or 0.0.0.0. Do not publish a public admin URL."
+        "Clear Coolify Allowed IPs. An empty list means anywhere, so the public admin host is reachable. "
+        "Two-factor authentication is the control. Do not restrict the list to the tailnet."
+    ),
+    "admin_host": (
+        "Set coolify_admin_host in config/platform.json to the public HTTPS hostname, "
+        "and declare that same host as class public in exposure.json."
     ),
     "docker_note": (
         "Record that Steward did not pin Docker. Re-run steward capability enable coolify --pin <version>."
@@ -117,6 +119,7 @@ def blank_state(**over) -> dict:
         "users_without_2fa": [], "mcp_enabled": None, "team_mcp_off": False, "projects": None,
         "token_file": False, "token_indexed": False, "expiry_known": False, "expiry_near": False,
         "expiry_problem": "", "agents_json": False, "mcp_entry_ok": False, "allowed_ips_bad": False,
+        "admin_host_problem": "",
         "docker_note": False, "installed": False,
     }
     state.update(over)
@@ -133,25 +136,26 @@ def mcp_url(config: dict) -> str:
     return config["coolify_mcp_url"] or LOOPBACK_MCP
 
 
-def ip_permitted(entry: str) -> bool:
-    """True for loopback and the Tailscale ranges only."""
-    try:
-        network = ipaddress.ip_network(entry.strip(), strict=False)
-    except ValueError:
-        return False
-    if network.version == 4 and network.subnet_of(ipaddress.ip_network("127.0.0.0/8")):
-        return True
-    if network.version == 6 and network.prefixlen == 128 and network.network_address == ipaddress.ip_address("::1"):
-        return True
-    tailscale = ipaddress.ip_network("100.64.0.0/10" if network.version == 4 else "fd7a:115c:a1e0::/48")
-    return network.version == tailscale.version and network.subnet_of(tailscale)
-
-
 def allowed_ips_bad(text: str | None) -> bool:
-    if not text or not text.strip():
-        return True
-    parts = [part.strip() for part in text.split(",") if part.strip()]
-    return not parts or any(not ip_permitted(part) for part in parts)
+    """True when Coolify restricts the admin URL. An empty list means anywhere (D103)."""
+    return bool(text and text.strip())
+
+
+def admin_host_problem(config: dict) -> str:
+    """Empty when coolify_admin_host is set and declared public. Otherwise the problem text."""
+    host = config.get("coolify_admin_host")
+    if not host:
+        return "is not set"
+    try:
+        declared = exposure.load()["hosts"]
+    except ConfigError as error:
+        return str(error)
+    match = next((item for item in declared if item["host"] == host), None)
+    if match is None:
+        return f"{host} is not declared in exposure.json"
+    if match["class"] != "public":
+        return f"{host} is declared {match['class']}, not public"
+    return ""
 
 
 def note_expiry(notes: str) -> date | None:
@@ -197,7 +201,9 @@ def operator_findings(state: dict, assume_unseen: bool = False) -> list[dict]:
         if db["projects"] == 0:
             add("coolify project", "has no project yet", FIX["project"])
         if db["allowed_ips_bad"]:
-            add("coolify allowed IPs", "are not limited to localhost and the tailnet", FIX["allowed_ips"])
+            add("coolify allowed IPs", "restrict the public admin URL", FIX["allowed_ips"])
+    if state.get("admin_host_problem"):
+        add("coolify admin host", state["admin_host_problem"], FIX["admin_host"])
     if not state["token_file"] or not state["token_indexed"] or not state["expiry_known"]:
         add("coolify-api token", "is missing, not indexed, or has no expiry date on record", FIX["token"])
     elif state["expiry_near"]:
@@ -250,8 +256,8 @@ def would_lines(pin: str, script: Path) -> list[str]:
         "Would set AUTOUPDATE=false. Would not install latest and would not turn auto-update on.",
         f"Would set pins.coolify to {pin}.",
         f"Would record: {DOCKER_NOTE}",
-        "Would set Allowed IPs to localhost and the tailnet. Would not publish a public admin URL.",
-        f"Would point the coolify MCP entry at the private HTTPS URL or {LOOPBACK_MCP}.",
+        "Would clear Allowed IPs so the declared public admin host is reachable.",
+        f"Would point the coolify MCP entry at {LOOPBACK_MCP}.",
     ]
 
 
@@ -398,7 +404,8 @@ def collect_state(config: dict, pin: str = "") -> dict:
         expiry_problem=problem,
         agents_json=agents_present,
         mcp_entry_ok=entry_ok,
-        allowed_ips_bad=allowed_ips_bad(allowed) if allowed is not None else False,
+        allowed_ips_bad=allowed_ips_bad(allowed),
+        admin_host_problem=admin_host_problem(config),
         docker_note=DOCKER_NOTE in (config.get("docker_note") or ""),
         installed=running is not None,
     )
@@ -418,7 +425,7 @@ def write_platform(pin: str, verified: bool) -> dict:
     data.setdefault("coolify_token", TOKEN_FILE)
     data.setdefault("coolify_api", "http://127.0.0.1:8000/api/v1")
     data.setdefault("coolify_mcp_url", LOOPBACK_MCP)
-    data["coolify_allowed_ips"] = list(pf.DEFAULT_ALLOWED_IPS)
+    data["coolify_allowed_ips"] = []
     data["docker_note"] = DOCKER_NOTE
     if verified:
         data["coolify_install_verified"] = VERIFIED
@@ -439,20 +446,19 @@ def store_script(body: bytes) -> Path:
 
 
 def enforce_instance(config: dict) -> None:
-    ips = ",".join(pf.DEFAULT_ALLOWED_IPS)
     if _psql(config, "update instance_settings set is_auto_update_enabled = false") is None:
         raise ConfigError("could not turn Coolify auto-update off")
-    if _psql(config, f"update instance_settings set allowed_ips = '{ips}'") is None:
-        raise ConfigError("could not set Coolify allowed IPs")
+    if _psql(config, "update instance_settings set allowed_ips = ''") is None:
+        raise ConfigError("could not clear Coolify allowed IPs")
     flag = _cell(config, "select is_auto_update_enabled from instance_settings")
     allowed = _cell(config, "select allowed_ips from instance_settings")
     if flag != "f":
         raise ConfigError("Coolify auto-update is still on")
     if allowed_ips_bad(allowed):
-        raise ConfigError("Coolify allowed IPs are not limited to localhost and the tailnet")
+        raise ConfigError("Coolify allowed IPs are not empty")
     try:
         events.record_anywhere("manual", todos.current_agent(),
-                               "Coolify auto-update off; allowed IPs limited to localhost and the tailnet")
+                               "Coolify auto-update off; allowed IPs cleared so the public admin host is reachable")
     except (OSError, ValueError):
         pass
 
