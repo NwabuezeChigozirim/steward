@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Uninstall file-share: stops the file server, removes its route, declaration and timer. Files stay.
+Usage: uninstall [--dry-run]"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import fileshare as fs  # noqa: E402
+from steward import services  # noqa: E402
+from steward import platform as pf  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
+names = ["steward-share-tidy.timer", "steward-share-tidy.service"]
+try:
+    config = fs.settings()
+except ConfigError as error:
+    print(f"file-share: {error}", file=sys.stderr)
+    sys.exit(3)
+if "--dry-run" in sys.argv[1:]:
+    print(f"Would stop {fs.CONTAINER}, remove its route and {', '.join(names)}, and undeclare "
+          f"{config['host'] or 'its host'}; every link stops working; {fs.root()} stays")
+    sys.exit(0)
+try:
+    api = pf.Coolify(pf.settings())
+    uuid = services.find_app(api, fs.CONTAINER)
+    if uuid:
+        api.request("POST", f"/applications/{uuid}/stop")
+    services.route_file("file-share").unlink(missing_ok=True)
+    if config["host"]:
+        services.undeclare_host(config["host"])
+    subprocess.run(["systemctl", "disable", "--now", names[0]], capture_output=True)
+    for name in names:
+        (UNITS / name).unlink(missing_ok=True)
+except (ConfigError, OSError) as error:
+    print(f"file-share: {error}", file=sys.stderr)
+    sys.exit(1)
+print(f"Stopped file sharing; {fs.root()} stays.")

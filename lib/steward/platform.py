@@ -1,4 +1,4 @@
-"""The hosting platform (D70-D73, D102): Coolify (workloads), Traefik (web entry point), Authentik (login gate).
+"""The hosting platform (D70-D73, D102): Coolify (workloads), Traefik (web entry point), Authelia (login gate, D104).
 
 config/platform.json:
 
@@ -6,9 +6,8 @@ config/platform.json:
      "coolify_mcp_url": "http://127.0.0.1:8000/mcp",
      "coolify_container": "coolify", "coolify_db": "coolify-db", "proxy_container": "coolify-proxy",
      "proxy_compose": "/data/coolify/proxy/docker-compose.yml",
-     "authentik_server": "authentik-server-...", "authentik_db": "postgresql-...",
-     "pins": {"coolify": "4.7.6", "traefik": "v3.6", "authentik": "2025.10.3"},
-     "gate_users": ["operator"],
+     "gate_container": "steward-gate",
+     "pins": {"coolify": "4.7.6", "traefik": "v3.6", "authelia": "4.39.28"},
      "coolify_allowed_ips": ["127.0.0.1", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48"],
      "docker_note": null, "coolify_install_verified": null, "project_zone": "apps.example.com"}
 
@@ -32,7 +31,7 @@ from steward import agents, paths
 from steward.config import ConfigError, read_optional
 
 KEYS = {"coolify_api", "coolify_token", "coolify_mcp_url", "coolify_container", "coolify_db", "proxy_container",
-        "proxy_compose", "authentik_server", "authentik_db", "pins", "gate_users", "coolify_allowed_ips",
+        "proxy_compose", "gate_container", "pins", "coolify_allowed_ips",
         "docker_note", "coolify_install_verified", "project_zone"}
 # Localhost and the Tailscale CGNAT ranges. An empty Coolify allowlist means anywhere, which is not this list.
 DEFAULT_ALLOWED_IPS = ["127.0.0.1", "::1", "100.64.0.0/10", "fd7a:115c:a1e0::/48"]
@@ -40,7 +39,7 @@ LABEL = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 SAFE_FIELDS = ("uuid", "name", "fqdn", "docker_registry_image_name", "docker_registry_image_tag", "status",
                "limits_cpus", "limits_memory", "ports_exposes", "ports_mappings", "health_check_enabled",
                "deployment_uuid", "resource_uuid", "message", "environment_id")
-COMPONENTS = ("coolify", "traefik", "authentik")
+COMPONENTS = ("coolify", "traefik", "authelia")
 
 
 def settings() -> dict:
@@ -49,15 +48,13 @@ def settings() -> dict:
     defaults = {"coolify_api": "http://127.0.0.1:8000/api/v1", "coolify_token": "coolify-api.token",
                 "coolify_mcp_url": "", "coolify_container": "coolify", "coolify_db": "coolify-db",
                 "proxy_container": "coolify-proxy", "proxy_compose": "/data/coolify/proxy/docker-compose.yml",
-                "authentik_server": None, "authentik_db": None, "pins": {}, "gate_users": [],
+                "gate_container": "steward-gate", "pins": {},
                 "coolify_allowed_ips": list(DEFAULT_ALLOWED_IPS), "docker_note": None,
                 "coolify_install_verified": None, "project_zone": None}
     data = {**defaults, **data}
     if not isinstance(data["pins"], dict) or set(data["pins"]) - set(COMPONENTS) or not all(
             isinstance(v, str) and v for v in data["pins"].values()):
         raise ConfigError(f"{path}: pins maps {', '.join(COMPONENTS)} to versions")
-    if not isinstance(data["gate_users"], list) or not all(isinstance(u, str) for u in data["gate_users"]):
-        raise ConfigError(f"{path}: gate_users must be a list of user names")
     if "/" in data["coolify_token"]:
         raise ConfigError(f"{path}: coolify_token is a file name in the secrets home")
     if data["coolify_mcp_url"] and not agents.valid_http_mcp_url(data["coolify_mcp_url"]):
@@ -224,17 +221,6 @@ def psql(container: str, query: str) -> list[list[str]]:
     return [line.split("|") for line in result.stdout.splitlines() if line.strip()]
 
 
-def authentik_shell(config: dict, script: str, env: dict[str, str]) -> str:
-    if not config["authentik_server"]:
-        raise ConfigError("authentik_server is not set in config/platform.json")
-    flags = [item for key, value in env.items() for item in ("-e", f"{key}={value}")]
-    result = subprocess.run(["docker", "exec", *flags, config["authentik_server"], "ak", "shell", "-c", script],
-                            capture_output=True, text=True, timeout=180)
-    if result.returncode != 0:
-        raise ConfigError(f"ak shell failed: {(result.stderr or result.stdout).strip()[-300:]}")
-    return result.stdout
-
-
 def image_tag(container: str) -> str | None:
     result = subprocess.run(["docker", "inspect", "--format", "{{.Config.Image}}", container], capture_output=True,
                             text=True)
@@ -244,7 +230,7 @@ def image_tag(container: str) -> str | None:
 
 def running_versions(config: dict) -> dict[str, str | None]:
     return {"coolify": image_tag(config["coolify_container"]), "traefik": image_tag(config["proxy_container"]),
-            "authentik": image_tag(config["authentik_server"]) if config["authentik_server"] else None}
+            "authelia": image_tag(config["gate_container"])}
 
 
 def published_ports(container: str) -> list[tuple[str, str]]:
@@ -254,11 +240,11 @@ def published_ports(container: str) -> list[tuple[str, str]]:
     return [(b.get("HostIp") or "0.0.0.0", b.get("HostPort", "")) for bindings in ports.values() for b in bindings or []]
 
 
-def private_web_labels(uuid: str, host: str, port: int, gate: str = "authentik-forward-auth@file",
-                       outpost: str = "authentik-embedded-outpost@file", network: str = "coolify") -> str:
-    """Traefik labels that make a Coolify image app PRIVATE-WEB behind the login gate. A faithful port of the
-    first machine's proven private-web-labels.sh: every https router carries the gate, and the gate's own outpost
-    path is routed to the outpost at a higher priority."""
+def private_web_labels(uuid: str, host: str, port: int, gate: str = "steward-gate@file",
+                       network: str = "coolify") -> str:
+    """Traefik labels that make a Coolify image app PRIVATE-WEB behind the login gate (D104): every https router
+    carries the gate's forwardAuth middleware, and plain http only redirects. Authelia's sign-in page lives on
+    its own host, so the app needs no extra path for the gate."""
     u, h = uuid, host
     lines = [
         "traefik.enable=true", f"traefik.docker.network={network}",
@@ -276,17 +262,6 @@ def private_web_labels(uuid: str, host: str, port: int, gate: str = "authentik-f
         f"traefik.http.routers.https-0-{u}.tls.certresolver=letsencrypt",
         f"traefik.http.services.http-0-{u}.loadbalancer.server.port={port}",
         f"traefik.http.services.https-0-{u}.loadbalancer.server.port={port}",
-        f"traefik.http.routers.outpost-http-{u}.entryPoints=http",
-        f"traefik.http.routers.outpost-http-{u}.rule=Host(`{h}`) && PathPrefix(`/outpost.goauthentik.io/`)",
-        f"traefik.http.routers.outpost-http-{u}.priority=100",
-        f"traefik.http.routers.outpost-http-{u}.middlewares=redirect-to-https",
-        f"traefik.http.routers.outpost-http-{u}.service={outpost}",
-        f"traefik.http.routers.outpost-https-{u}.entryPoints=https",
-        f"traefik.http.routers.outpost-https-{u}.rule=Host(`{h}`) && PathPrefix(`/outpost.goauthentik.io/`)",
-        f"traefik.http.routers.outpost-https-{u}.priority=100",
-        f"traefik.http.routers.outpost-https-{u}.tls=true",
-        f"traefik.http.routers.outpost-https-{u}.tls.certresolver=letsencrypt",
-        f"traefik.http.routers.outpost-https-{u}.service={outpost}",
     ]
     return "\n".join(lines) + "\n"
 

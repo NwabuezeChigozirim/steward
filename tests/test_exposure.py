@@ -28,7 +28,7 @@ http:
       entryPoints:
         - https
       middlewares:
-        - authentik-forward-auth
+        - steward-gate
       rule: Host(`panel.example.com`)
       priority: 90
     panel-api-https:
@@ -93,7 +93,7 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(config["hosts"][0]["host"], "panel.example.com")
         self.assertEqual(config["hosts"][0]["until"], date(2026, 12, 31))
         self.assertIsNone(config["ports"][0]["until"])
-        self.assertEqual(config["gate"], "authentik-forward-auth")
+        self.assertEqual(config["gate"], "steward-gate")
 
     def test_rejections(self):
         base = {"host": "a.example.com", "class": "private", "why": "x", "owner": "o"}
@@ -113,7 +113,7 @@ class LoadTest(unittest.TestCase):
 
 
 def config(hosts, **extra):
-    return {"ports": [], "hosts": hosts, "gate": "authentik-forward-auth", "gate_paths": ["/outpost.goauthentik.io"],
+    return {"ports": [], "hosts": hosts, "gate": "steward-gate", "gate_paths": ["/outpost.goauthentik.io"],
             "gate_login_host": "auth.example.com", "tailnet": "steward-tailnet", "headers": "steward-headers", **extra}
 
 
@@ -167,7 +167,7 @@ class EvaluateTest(unittest.TestCase):
             "traefik.http.routers.http-0-app.middlewares": "redirect-to-https",
             "traefik.http.routers.http-0-app.rule": "Host(`p.example.com`) && PathPrefix(`/`)",
             "traefik.http.routers.https-0-app.entryPoints": "https",
-            "traefik.http.routers.https-0-app.middlewares": "authentik-forward-auth@file",
+            "traefik.http.routers.https-0-app.middlewares": "steward-gate@file",
             "traefik.http.routers.https-0-app.rule": "Host(`p.example.com`) && PathPrefix(`/`)"}})
         self.assertEqual({r.name: r.redirect_only for r in routes}, {"http-0-app": True, "https-0-app": False})
         self.assertEqual(self.problems([host("p.example.com", "private")], routes), [])

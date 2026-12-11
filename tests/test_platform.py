@@ -12,7 +12,7 @@ from steward import platform as pf
 from steward.config import ConfigError
 
 SECRET = "never-shown-0b5e"
-CAPABILITIES = ["coolify", "traefik", "authentik", "private-web"]
+CAPABILITIES = ["coolify", "traefik", "authelia", "private-web"]
 
 
 class FakeCoolify(BaseHTTPRequestHandler):
@@ -74,7 +74,7 @@ class PlatformCase(unittest.TestCase):
 class SettingsTest(PlatformCase):
     def test_defaults_and_validation(self):
         self.assertEqual(pf.settings()["proxy_container"], "coolify-proxy")
-        for bad, fragment in (({"pins": {"nginx": "1"}}, "pins"), ({"gate_users": "x"}, "gate_users"),
+        for bad, fragment in (({"pins": {"nginx": "1"}}, "pins"), ({"pins": {"authentik": "1"}}, "pins"),
                               ({"coolify_token": "/etc/token"}, "secrets home"), ({"extra": 1}, "unknown keys")):
             self.machine.config("platform", json.dumps(bad))
             with self.assertRaisesRegex(ConfigError, fragment):
@@ -182,13 +182,13 @@ class LabelsTest(PlatformCase):
     def test_labels_gate_every_https_router(self):
         text = pf.private_web_labels("u1", "app.example.com", 3000)
         lines = text.splitlines()
-        self.assertEqual(len(lines), 27)
-        self.assertIn("traefik.http.routers.https-0-u1.middlewares=gzip,authentik-forward-auth@file", lines)
-        self.assertIn("traefik.http.routers.outpost-https-u1.service=authentik-embedded-outpost@file", lines)
+        self.assertEqual(len(lines), 16)
+        self.assertIn("traefik.http.routers.https-0-u1.middlewares=gzip,steward-gate@file", lines)
         self.assertIn("traefik.http.services.https-0-u1.loadbalancer.server.port=3000", lines)
+        self.assertFalse(any("authentik" in line or "outpost" in line for line in lines))
         https_routers = {l.split(".")[3] for l in lines if ".entryPoints=https" in l}
-        for router in https_routers - {"outpost-https-u1"}:
-            self.assertIn(f"traefik.http.routers.{router}.middlewares=gzip,authentik-forward-auth@file", lines)
+        for router in https_routers:
+            self.assertIn(f"traefik.http.routers.{router}.middlewares=gzip,steward-gate@file", lines)
 
     def test_command_prints_them(self):
         result = self.machine.run("private-web", "labels", "u1", "app.example.com", "3000", extra_env=self.env)
@@ -277,7 +277,7 @@ class ManifestTest(unittest.TestCase):
     def test_private_web_requires_the_platform(self):
         root = Path(__file__).resolve().parents[1] / "catalog"
         manifest = json.loads((root / "private-web" / "capability.json").read_text())
-        self.assertEqual(manifest["requires"], ["coolify", "traefik", "authentik"])
+        self.assertEqual(manifest["requires"], ["coolify", "traefik", "authelia"])
         for name in CAPABILITIES:
             dry = __import__("subprocess").run([str(root / name / "uninstall"), "--dry-run"], capture_output=True,
                                                text=True)

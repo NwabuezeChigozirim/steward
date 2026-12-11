@@ -1,0 +1,8 @@
+{
+  "_note": "Authelia fills the gate slot (D104). It replaced Authentik as Steward's login gate.",
+  "name": "authelia",
+  "summary": "Login gate: password plus a second factor for every private app, light enough for any machine",
+  "requires": ["coolify", "traefik"],
+  "settings": ["gate", "platform"],
+  "slot": "gate"
+}

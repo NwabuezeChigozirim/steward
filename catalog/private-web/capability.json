@@ -2,6 +2,6 @@
   "_note": "Uses all three platform slots (D59).",
   "name": "private-web",
   "summary": "Private web apps: the labels that put an app behind the login gate",
-  "requires": ["coolify", "traefik", "authentik"],
+  "requires": ["coolify", "traefik", "authelia"],
   "settings": ["platform"]
 }

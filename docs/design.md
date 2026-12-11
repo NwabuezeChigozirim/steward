@@ -272,7 +272,7 @@ Carried from the current adapters and from `docs/agent-hooks.md` (verified 2026-
 7. Run `steward apply --install` for the harnesses in `agents.json`. That writes the policy, the hook engine, the guards, and the three harness plugins. Running bootstrap is the operator's approval for this install. Bootstrap passes it through and does not ask again. Apply runs after sign-in so every harness is wired with no further manual step.
 8. Run `steward doctor` and print the result. Doctor's exit code is bootstrap's result. Exit 0 finishes the install. Any other exit stops bootstrap, and bootstrap does not say that doctor passed. A check that cannot run yet exits 3, which doctor treats as skipped, and skips alone do not fail doctor. `agent-wiring` fails when a signed-in or otherwise installed harness is not wired.
 
-Bootstrap stops there. Base packages, SSH hardening, Docker, Tailscale, Coolify, Authentik, and Traefik run when the operator enables the capability that owns them. That is the narrowing of D93 inside D96, which D100 keeps. D92, D94, and D95 stay. On the first machine, D94 still means enabling Coolify, Traefik, and Authentik after bootstrap, by name.
+Bootstrap stops there. Base packages, SSH hardening, Docker, Tailscale, Coolify, the Authelia gate, and Traefik run when the operator enables the capability that owns them. That is the narrowing of D93 inside D96, which D100 keeps. D92, D94, and D95 stay. On the first machine, D94 still means enabling Coolify, Traefik, and the gate after bootstrap, by name. D104 made Authelia that gate in place of Authentik.
 
 
 `steward apply` is how an existing machine is brought back in line. It renders the canonical model, validates it, and with `--install` writes the enforcement layer and the plugins.
@@ -287,7 +287,7 @@ Nothing moves in this revision. After the operator answers section 9, each capab
 |---|---|---|
 | `access` | Move to the optional catalog | SSH, the firewall, and login watching are a machine profile (D53–D57). The core runs without them |
 | `artifact-delivery` | Move to the optional catalog | Publishing files for download is a product feature (D89) and depends on the web stack |
-| `authentik` | Move to the optional catalog | It fills the gate slot (D4, D71). The core does not require a login gate |
+| `authelia` (was `authentik`, D104) | Move to the optional catalog | It fills the gate slot (D4, D71, D104). The core does not require a login gate |
 | `backups` | Move to the optional catalog | Restic and the backup ledger (D75–D78, D91) matter once a machine has data to protect |
 | `commit-authorship` | Keep built in | Principle 14. Fold the hooks, the check, and `git-bypass` into the core |
 | `coolify` | Move to the optional catalog | It fills the workloads slot. The core does not require a platform |

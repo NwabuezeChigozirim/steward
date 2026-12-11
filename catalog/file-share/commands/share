@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+# @command  share
+# @summary  Share files for download by link, by link and code, or only with the owner
+# @writes   yes
+# @risk     medium
+#
+# Usage: steward share add <file> --mode public|code|private --why "<what and for whom>"
+#                          [--name NAME] [--days N | --until YYYY-MM-DD | --permanent] [--dry-run]
+#        steward share list [--all]
+#        steward share revoke <id>
+#        steward share extend <id> (--days N | --until YYYY-MM-DD | --permanent)
+#        steward share recode <id>
+#        steward share logs <id>
+#        steward share purge <id> --operator-approved "<...>" [--dry-run]
+#        steward share tidy
+#
+# add copies one regular file (at most max_mib, 500 MiB by default) into the
+# share store and prints its link; a code share also prints its code, once,
+# and keeps only a hash. Shares expire after default_days (7) unless --days,
+# --until or --permanent says otherwise (D105). public: anyone with the link;
+# code: the link and the code; private: only the gate's owner, at /me. revoke
+# stops a link at once; recode issues a new code and a new link. list shows
+# each share's mode, state, expiry and download count. purge deletes a revoked
+# or expired share's stored copy and needs the operator's approval. tidy (the
+# daily timer) deletes download logs older than log_days. The original file
+# is never touched.
+import argparse
+import sys
+from pathlib import Path
+
+from steward import EXIT_FAILED, EXIT_USAGE, events, todos
+from steward import fileshare as fs
+from steward.config import ConfigError
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward share: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def lifetime(sub, required: bool = False) -> None:
+    group = sub.add_mutually_exclusive_group(required=required)
+    group.add_argument("--days", type=int)
+    group.add_argument("--until")
+    group.add_argument("--permanent", action="store_true")
+
+
+def parser() -> Parser:
+    top = Parser(prog="steward share", add_help=False)
+    actions = top.add_subparsers(dest="action", required=True, parser_class=Parser)
+    add = actions.add_parser("add", add_help=False)
+    add.add_argument("file")
+    add.add_argument("--mode", required=True, choices=fs.MODES)
+    add.add_argument("--why", required=True)
+    add.add_argument("--name")
+    add.add_argument("--dry-run", action="store_true")
+    lifetime(add)
+    actions.add_parser("list", add_help=False).add_argument("--all", action="store_true")
+    for name in ("revoke", "recode", "logs"):
+        actions.add_parser(name, add_help=False).add_argument("id")
+    extend = actions.add_parser("extend", add_help=False)
+    extend.add_argument("id")
+    lifetime(extend, required=True)
+    purge = actions.add_parser("purge", add_help=False)
+    purge.add_argument("id")
+    purge.add_argument("--operator-approved", required=True)
+    purge.add_argument("--dry-run", action="store_true")
+    actions.add_parser("tidy", add_help=False)
+    return top
+
+
+def size(value: int) -> str:
+    return f"{value / 1048576:.1f} MiB" if value >= 1048576 else f"{value / 1024:.0f} KiB"
+
+
+def main(args: list[str]) -> int:
+    opts = parser().parse_args(args)
+    try:
+        config = fs.settings()
+        if opts.action not in ("list", "logs", "tidy"):
+            fs.require_ready(config)
+        if opts.action == "add":
+            expires = fs.expiry(config, opts.days, opts.until, opts.permanent)
+            source = Path(opts.file)
+            if opts.dry_run:
+                fs.check_name(opts.name or source.name)
+                print(f"Would copy {source} and share it as {opts.mode}, expiring {expires or 'never'}")
+                return 0
+            record, code = fs.add(config, source, opts.mode, opts.why, opts.name, expires)
+            events.record_anywhere("manual", todos.current_agent(), f"shared {record['name']} ({record['id']}) as "
+                                   f"{record['mode']} until {record['expires'] or 'never'}")
+            print(f"Shared {record['name']} ({size(record['size'])}) as {record['mode']}, id {record['id']}, "
+                  f"expires {record['expires'] or 'never'}.\n  link  {fs.link(config, record)}")
+            if code:
+                print(f"  code  {code}   (shown once; steward share recode {record['id']} makes a new one)")
+            if record["mode"] == "private":
+                print("  Only the gate's owner can open it, after signing in.")
+            return 0
+        if opts.action == "list":
+            counts = fs.counts()
+            rows = [r for r in fs.shares() if opts.all or fs.state(r) == "active"]
+            for r in rows:
+                print(f"  {r['id']}  {r['mode']:<7} {fs.state(r):<7} {(r['expires'] or 'never')[:16]:<16} "
+                      f"{counts.get(r['id'], 0):>4} dl  {size(r['size']):>10}  {r['name'][:40]}")
+            if not rows:
+                print("  No active shares." + ("" if opts.all else " (--all shows expired and revoked ones)"))
+            return 0
+        if opts.action == "revoke":
+            record = fs.update(opts.id, revoked=True)
+            events.record_anywhere("manual", todos.current_agent(), f"revoked share {record['id']} ({record['name']})")
+            print(f"Revoked {record['name']}; its link answers 410 now. The copy stays until "
+                  f"steward share purge {record['id']} (with the operator's approval).")
+            return 0
+        if opts.action == "extend":
+            record = fs.find(opts.id)
+            if record["revoked"]:
+                raise ConfigError("a revoked share stays revoked; share the file again")
+            record = fs.update(opts.id, expires=fs.expiry(config, opts.days, opts.until, opts.permanent))
+            print(f"{record['name']} now expires {record['expires'] or 'never'}.")
+            return 0
+        if opts.action == "recode":
+            record, code = fs.recode(opts.id)
+            events.record_anywhere("manual", todos.current_agent(), f"new code and link for share {record['id']}")
+            print(f"New link and code for {record['name']}; the old ones no longer work.\n"
+                  f"  link  {fs.link(config, record)}\n  code  {code}   (shown once)")
+            return 0
+        if opts.action == "logs":
+            fs.find(opts.id)
+            rows = fs.downloads(opts.id)
+            for row in rows[-200:]:
+                print(f"  {row.get('at', '?')}  {row.get('result', '?'):<12} {row.get('ip', '?'):<40} "
+                      f"{row.get('agent', '')[:50]}")
+            print(f"  {sum(1 for r in rows if r.get('result') == 'sent')} downloads in the last {config['log_days']} days")
+            return 0
+        if opts.action == "purge":
+            record = fs.find(opts.id)
+            if fs.state(record) == "active":
+                raise ConfigError(f"share {opts.id} is still active; revoke it first")
+            if opts.dry_run:
+                print(f"Would delete the stored copy of {record['name']} and its record; the original "
+                      f"{record['source']} stays")
+                return 0
+            fs.purge(opts.id)
+            events.record_anywhere("manual", todos.current_agent(), f"purged share {opts.id} ({record['name']}); "
+                                   f"approval: {opts.operator_approved}")
+            print(f"Deleted the stored copy of {record['name']}; the original stays.")
+            return 0
+        gone = fs.prune_logs(config)
+        if gone:
+            print(f"Deleted {len(gone)} download logs older than {config['log_days']} days.")
+        return 0
+    except (ConfigError, OSError) as error:
+        print(f"steward share: {error}", file=sys.stderr)
+        return EXIT_FAILED
+
+
+sys.exit(main(sys.argv[1:]))

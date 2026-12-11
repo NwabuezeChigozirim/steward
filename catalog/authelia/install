@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Install authelia: the login gate container, its route and middleware, secrets, and declarations (D104).
+Usage: install [--dry-run]"""
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import gate, paths, secretsindex, services  # noqa: E402
+from steward import platform as pf  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+STEWARD = paths.framework_root() / "bin" / "steward"
+
+
+def main() -> int:
+    try:
+        config = gate.settings()
+        gate.require_ready(config)
+        platform = pf.settings()
+    except ConfigError as error:
+        print(f"authelia: {error}", file=sys.stderr)
+        return 3
+    version = gate.pin()
+    if "--dry-run" in sys.argv[1:]:
+        print(f"Would generate the gate secrets, write {gate.data_dir()}/configuration.yml, create the Coolify app "
+              f"{gate.CONTAINER} ({gate.IMAGE}:{version}, {config['cpus']} CPUs, {config['memory_mib']} MiB), "
+              f"route https://{config['host']} with the security headers, define the {gate.MIDDLEWARE} middleware, "
+              "declare the host public and make exposure.json use this gate")
+        return 0
+    try:
+        known = {entry["name"] for entry in secretsindex.load()}
+        for name in gate.SECRETS:
+            if name in known and (paths.secrets_root() / name).is_file():
+                continue
+            subprocess.run([str(STEWARD), "secret", "add", name, "--kind", "file", "--location", name,
+                            "--recovery", "Regenerate it, then redeploy steward-gate; everyone signs in again",
+                            "--used-by", gate.CONTAINER, "--generate", "--length", "64"], check=True)
+        folder = gate.data_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        folder.chmod(0o700)
+        target = folder / "configuration.yml"
+        text = gate.render_config(config)
+        if target.exists() and target.read_text() != text:
+            target.with_name("configuration.yml.bak").write_text(target.read_text())
+        target.write_text(text)
+        target.chmod(0o600)
+        if not gate.users_file().exists():
+            gate.users_file().write_text(gate.render_users(config["owner"], config["owner_email"], None))
+            gate.users_file().chmod(0o600)
+        api = pf.Coolify(platform)
+        uuid, created = services.ensure_app(api, name=gate.CONTAINER, image=gate.IMAGE, tag=version, port=gate.PORT,
+                                            cpus=config["cpus"], memory_mib=config["memory_mib"],
+                                            project=config["project"], environment=config["environment"])
+        services.ensure_mounts(api, uuid, [(folder, "/config", True), *gate.secret_mounts()])
+        services.ensure_env(api, uuid, gate.environment())
+        problems = services.deploy(api, uuid, gate.CONTAINER)
+        if problems:
+            raise ConfigError("the gate did not start: " + "; ".join(problems))
+        services.ensure_budget(gate.CONTAINER, config["cpus"], config["memory_mib"])
+        services.declare_host({"host": config["host"], "class": "public", "owner": "operator",
+                               "why": "Login gate sign-in page (Authelia); it signs the owner in, it serves no data"})
+        gate.set_exposure_gate(config)
+        outcome = services.apply_route("gate", gate.route(config), [config["host"]])
+        print("\n".join(f"  {step}" for step in outcome.steps))
+        if not outcome.ok:
+            raise ConfigError("the sign-in route did not verify from outside and was rolled back")
+    except (ConfigError, OSError, subprocess.CalledProcessError, secretsindex.SecretError) as error:
+        print(f"authelia: {error}", file=sys.stderr)
+        return 1
+    print(f"Installed the login gate at https://{config['host']} ({'created' if created else 'updated'} app {uuid}).\n"
+          "Next, the operator in their own terminal: steward gate passwd, then sign in and add an authenticator "
+          "(steward gate code shows the confirmation code).")
+    return 0
+
+
+sys.exit(main())

@@ -1,7 +1,0 @@
-{
-  "_note": "Authentik fills the gate slot (D4, D71-D72).",
-  "name": "authentik",
-  "summary": "Login gate: MFA required, per-app access, break-glass that closes itself",
-  "requires": [],
-  "settings": ["platform"]
-}

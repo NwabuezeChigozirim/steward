@@ -114,7 +114,7 @@ def is_database(image: str) -> bool:
 def platform_containers() -> list[str]:
     from steward import platform as pf
     config = pf.settings()
-    return [c for c in (config["coolify_db"], config["authentik_db"]) if c]
+    return [c for c in (config["coolify_db"],) if c]
 
 
 def coverage(config: dict, stores: dict) -> list[tuple[str, str, str]]:

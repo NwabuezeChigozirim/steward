@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Install file-share: the file server, its route, declarations and the daily log tidy (D105).
+Usage: install [--dry-run]"""
+import hashlib
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "lib"))
+from steward import fileshare as fs  # noqa: E402
+from steward import gate, paths, secretsindex, services  # noqa: E402
+from steward import platform as pf  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
+STEWARD = paths.framework_root() / "bin" / "steward"
+
+
+def image_tag() -> str:
+    digest = hashlib.sha256()
+    for name in ("Dockerfile", "server.py"):
+        digest.update((HERE / "server" / name).read_bytes())
+    return digest.hexdigest()[:12]
+
+
+def units() -> dict[Path, str]:
+    return {UNITS / "steward-share-tidy.service": "[Unit]\nDescription=Steward: delete old file-share download logs\n\n"
+                                                 f"[Service]\nType=oneshot\nExecStart={STEWARD} share tidy\n"
+                                                 "CPUQuota=25%\nMemoryMax=256M\n",
+            UNITS / "steward-share-tidy.timer": "[Unit]\nDescription=Steward: file-share logs daily\n\n[Timer]\n"
+                                               "OnCalendar=daily\nRandomizedDelaySec=1h\nPersistent=true\n\n"
+                                               "[Install]\nWantedBy=timers.target\n"}
+
+
+def main() -> int:
+    try:
+        config = fs.settings()
+        fs.require_ready(config)
+        owner = gate.settings()["owner"]
+        platform = pf.settings()
+    except ConfigError as error:
+        print(f"file-share: {error}", file=sys.stderr)
+        return 3
+    tag = image_tag()
+    if "--dry-run" in sys.argv[1:]:
+        print(f"Would build {fs.IMAGE}:{tag}, create the Coolify app {fs.CONTAINER} ({config['cpus']} CPUs, "
+              f"{config['memory_mib']} MiB) with {fs.root()} mounted, route https://{config['host']} (with /me "
+              f"behind {gate.MIDDLEWARE}), declare it public with /me private, and install steward-share-tidy.timer")
+        return 0
+    try:
+        known = {entry["name"] for entry in secretsindex.load()}
+        if fs.COOKIE_SECRET not in known or not (paths.secrets_root() / fs.COOKIE_SECRET).is_file():
+            subprocess.run([str(STEWARD), "secret", "add", fs.COOKIE_SECRET, "--kind", "file", "--location",
+                            fs.COOKIE_SECRET, "--recovery", "Regenerate it and redeploy steward-files; open code "
+                            "sessions end", "--used-by", fs.CONTAINER, "--generate", "--length", "64"], check=True)
+        for folder in (fs.root(), fs.root() / "files", fs.downloads_dir()):
+            folder.mkdir(parents=True, exist_ok=True)
+        os.chmod(fs.root(), 0o755)
+        os.chmod(fs.downloads_dir(), 0o700)
+        if not fs.shares_file().exists():
+            fs.save([])
+        build = subprocess.run([str(STEWARD), "run", "--", "docker", "build", "-q", "-t", f"{fs.IMAGE}:{tag}",
+                                str(HERE / "server")], capture_output=True, text=True)
+        if build.returncode != 0:
+            raise ConfigError(f"building {fs.IMAGE}:{tag} failed: {build.stderr.strip()[-300:]}")
+        api = pf.Coolify(platform)
+        uuid, created = services.ensure_app(api, name=fs.CONTAINER, image=fs.IMAGE, tag=tag, port=fs.PORT,
+                                            cpus=config["cpus"], memory_mib=config["memory_mib"],
+                                            project=config["project"], environment=config["environment"])
+        services.ensure_mounts(api, uuid, [(fs.root(), "/data", True),
+                                           (paths.secrets_root() / fs.COOKIE_SECRET, "/secrets/" + fs.COOKIE_SECRET,
+                                            False)])
+        services.ensure_env(api, uuid, {"OWNER": owner, "KEY_FILE": "/secrets/" + fs.COOKIE_SECRET})
+        problems = services.deploy(api, uuid, fs.CONTAINER)
+        if problems:
+            raise ConfigError("the file server did not start: " + "; ".join(problems))
+        services.ensure_budget(fs.CONTAINER, config["cpus"], config["memory_mib"])
+        services.declare_host({"host": config["host"], "class": "public", "owner": "operator",
+                               "why": "File sharing: public and code links by unguessable token; /me behind the login gate",
+                               "private_paths": ["/me"]})
+        outcome = services.apply_route("file-share", fs.route(config, gate.MIDDLEWARE), [config["host"]])
+        print("\n".join(f"  {step}" for step in outcome.steps))
+        if not outcome.ok:
+            raise ConfigError("the file-share route did not verify from outside and was rolled back")
+        for path, content in units().items():
+            path.write_text(content)
+        subprocess.run(["systemctl", "daemon-reload"], check=True)
+        subprocess.run(["systemctl", "enable", "--now", "steward-share-tidy.timer"], check=True)
+    except (ConfigError, OSError, subprocess.CalledProcessError, secretsindex.SecretError) as error:
+        print(f"file-share: {error}", file=sys.stderr)
+        return 1
+    print(f"Installed file sharing at https://{config['host']} ({'created' if created else 'updated'} app {uuid}, "
+          f"image {fs.IMAGE}:{tag}). Share with: steward share add <file> --mode public|code|private --why \"...\"")
+    return 0
+
+
+sys.exit(main())
