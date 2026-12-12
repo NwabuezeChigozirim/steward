@@ -187,7 +187,7 @@ def main(args: list[str]) -> int:
     dry_run = "--dry-run" in args
     args = [a for a in args if a != "--dry-run"]
     if len(args) != 3 or args[0] != "--agent" or args[1] not in AGENTS or args[2] not in EVENTS:
-        print("steward hook: usage: steward hook --agent claude-code|codex|cursor <event> [--dry-run]",
+        print("steward hook: usage: steward hook --agent claude-code|codex|cursor|grok <event> [--dry-run]",
               file=sys.stderr)
         return 1
     agent, name = args[1], args[2]

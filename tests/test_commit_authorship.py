@@ -216,3 +216,14 @@ class CapabilityCommandTest(AuthorshipCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GrokAttributionTest(unittest.TestCase):
+    def test_grok_attribution_and_identity_are_agent_marks(self):
+        from steward import gitpolicy
+        message = "Fix it\n\nCo-Authored-By: Grok <noreply@example.com>\nGenerated with Grok Build\n"
+        cleaned, removed = gitpolicy.strip_attribution(message)
+        self.assertEqual(len(removed), 2)
+        self.assertNotIn("Grok", cleaned)
+        self.assertTrue(gitpolicy.AGENT_NAME.match("Grok Build"))
+        self.assertTrue(gitpolicy.AGENT_EMAIL.search("agent@" + "x.ai"))

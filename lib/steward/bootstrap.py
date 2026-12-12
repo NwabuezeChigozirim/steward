@@ -63,6 +63,9 @@ VENDORS = (
            (("CODEX_NON_INTERACTIVE", "true"),)),
     Vendor("cursor", "Cursor", "https://cursor.com/install", "bash", ("cursor-agent",)),
 )
+# The harnesses bootstrap installs. Steward knows more (agents.KNOWN_AGENTS); the operator adds those to
+# agents.json, and running bootstrap again keeps them.
+BOOTSTRAP_AGENTS = tuple(vendor.name for vendor in VENDORS)
 
 
 @dataclass
@@ -379,7 +382,7 @@ def signins_run(_config: dict) -> None:
 
 
 def _agents_document(path: Path) -> dict:
-    data = {"agents": list(agents.KNOWN_AGENTS), "skills": agents.core_skills(),
+    data = {"agents": list(BOOTSTRAP_AGENTS), "skills": agents.core_skills(),
             "review_agent": "claude-code", "mcp": {}}
     if not data["skills"]:
         raise ConfigError("the framework has no core skills to write into agents.json")
@@ -394,8 +397,11 @@ def _agents_document(path: Path) -> dict:
     skills = current.get("skills")
     if isinstance(skills, list) and skills and all(isinstance(item, str) for item in skills):
         data["skills"] = skills
+    listed = current.get("agents")
+    if isinstance(listed, list):
+        data["agents"] += [a for a in agents.KNOWN_AGENTS if a in listed and a not in data["agents"]]
     review = current.get("review_agent")
-    if isinstance(review, str) and review in agents.KNOWN_AGENTS:
+    if isinstance(review, str) and review in data["agents"]:
         data["review_agent"] = review
     mcp = current.get("mcp")
     if isinstance(mcp, dict):
@@ -411,7 +417,7 @@ def harness_done(_config: dict) -> bool:
         loaded = agents.load()
     except ConfigError:
         return False
-    return set(agents.KNOWN_AGENTS) <= set(loaded.agents) and loaded.review_agent in loaded.agents
+    return set(BOOTSTRAP_AGENTS) <= set(loaded.agents) and loaded.review_agent in loaded.agents
 
 
 def harness_preview(_config: dict) -> None:
@@ -429,7 +435,7 @@ def harness_run(config: dict) -> None:
     try:
         _write_json(path, _agents_document(path))
         loaded = agents.load()
-        if set(agents.KNOWN_AGENTS) - set(loaded.agents) or loaded.review_agent not in loaded.agents:
+        if set(BOOTSTRAP_AGENTS) - set(loaded.agents) or loaded.review_agent not in loaded.agents:
             raise ConfigError("agents.json was written but the loader did not accept every harness")
         _commit_machine(config, "Record the harnesses bootstrap installed")
     except (ConfigError, OSError):

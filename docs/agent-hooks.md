@@ -36,3 +36,14 @@ Each agent ran one short non-interactive session in a throwaway folder, with hoo
 - Claude Code's managed hooks in a live run (documented only; Steward's own sessions run under this machine's current setup).
 - Codex loading hooks from `/etc/codex/requirements.toml` in a live run, since that means writing a system file; it happens during the migration.
 - Whether Cursor fires `preToolUse` for `AskQuestion`, and Codex for `request_user_input`.
+
+## Grok Build (added 2026-12-12, grok 1.0.100)
+
+Documented in the CLI's own user guide (`~/.grok/docs/user-guide/10-hooks.md`, `12-project-rules.md`, `09-plugins.md`, `26-config-reference.md`) and checked with `grok inspect` against a scratch `GROK_HOME`; not yet seen in a live session.
+
+- **Machine-wide place.** `/etc/grok/requirements.toml`, root-owned. Its `[[hooks.<Event>]]` are enforced: a user cannot disable them and they run before folder trust. The same file sets `[paths] extra_rule_dirs` (the policy, loaded in every folder, trusted or not) and `[plugins] paths` (the steward plugin, enabled). Grok refuses to start when this file does not parse, so the adapter parses it before install.
+- **Input.** camelCase keys plus Claude's snake_case aliases (`session_id`, `tool_name`, `tool_input`, `tool_response`), so `hookio.parse` reads it unchanged. Tool names: `run_terminal_command` (shell, `command`), `search_replace`, `hashline_edit`, `write` (edits), `ask_user_question`; MCP tools are `server__tool`.
+- **Block a tool call.** Exit 2, first stderr line is the reason (as Claude Code).
+- **Session start.** Only a top-level `systemMessage` is read; there is no context or environment injection.
+- **Compatibility scans.** Grok also reads `~/.claude/settings.json` and `~/.cursor/hooks.json`. Steward writes Claude's and Cursor's hooks under `/etc`, which Grok does not read, so Steward hooks do not run twice.
+- **MCP.** The plugin's `.mcp.json` uses `headersHelper` with `steward mcp-headers`, as Codex does, so no token or bearer variable is needed in Grok's environment.

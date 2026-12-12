@@ -7,8 +7,8 @@ SUMMARY = "Commits, tags and pull requests carry no agent attribution"
 KINDS = {"shell"}
 
 ATTRIBUTION = re.compile(
-    r"(?im)^[\s'\"]*co-authored-by:[^\n]*(claude|cursor|codex|copilot|devin|anthropic\.com|openai\.com|cursoragent)"
-    r"|generated with[\s\[]*(claude code|cursor|codex|copilot)")
+    r"(?im)^[\s'\"]*co-authored-by:[^\n]*(claude|cursor|codex|copilot|devin|grok|anthropic\.com|openai\.com|x\.ai|cursoragent)"
+    r"|generated with[\s\[]*(claude code|cursor|codex|copilot|grok)")
 
 
 def check(event):
