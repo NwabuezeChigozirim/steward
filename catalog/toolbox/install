@@ -1,13 +1,25 @@
 #!/usr/bin/env python3
-"""Install toolbox: build the shared image and its shims (D106). Usage: install [--dry-run]"""
+"""Install toolbox: build the shared image and its shims (D106). Usage: install [--dry-run]
+
+Runs the toolbox command file directly: steward does not know the command until the capability is enabled,
+and enabling runs this install first."""
+import os
 import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
-from steward import paths  # noqa: E402
+HERE = Path(__file__).resolve().parent
+LIB = str(HERE.parents[1] / "lib")
 
-argv = [str(paths.framework_root() / "bin" / "steward"), "toolbox", "build"]
-if "--dry-run" in sys.argv[1:]:
-    argv.append("--dry-run")
-sys.exit(subprocess.run(argv).returncode)
+
+def build(*extra: str) -> int:
+    old = os.environ.get("PYTHONPATH")
+    env = {**os.environ, "PYTHONPATH": LIB + (os.pathsep + old if old else "")}
+    argv = [sys.executable, str(HERE / "commands" / "toolbox"), "build", *extra]
+    if "--dry-run" in sys.argv[1:]:
+        argv.append("--dry-run")
+    return subprocess.run(argv, env=env).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(build())

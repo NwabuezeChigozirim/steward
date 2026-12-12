@@ -129,10 +129,19 @@ def fragment_problems(fragment: Fragment, base: bool = False) -> list[str]:
     return problems
 
 
-def fragments() -> list[Fragment]:
-    """Base first, then enabled capabilities by name, then the machine's own, each sorted by file name."""
+def fragments(including: tuple[str, ...] | list[str] = ()) -> list[Fragment]:
+    """Base first, then enabled capabilities by name, then the machine's own, each sorted by file name.
+
+    including names capabilities that are being enabled: their install builds the toolbox before
+    machine.json lists them, so their fragments must count already."""
+    capabilities = dict(paths.enabled_capability_dirs())
+    for name in including:
+        root = paths.capability_root(name)
+        if root is None:
+            raise ConfigError(f"no capability named {name}")
+        capabilities[name] = root
     found = [parse("toolbox", base_fragment())]
-    for name, capability in sorted(paths.enabled_capability_dirs()):
+    for name, capability in sorted(capabilities.items()):
         folder = capability / "toolbox"
         if folder.is_dir():
             for path in sorted(folder.glob("*.dockerfile")):
