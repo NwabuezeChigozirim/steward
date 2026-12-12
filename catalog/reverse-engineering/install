@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Install reverse-engineering: rebuild the toolbox so it holds REA, Ghidra, JADX and Apktool (D107).
-The skill and MCP server reach every agent through steward apply. Usage: install [--dry-run]"""
+The skill and MCP server reach every agent through steward apply. Usage: install [--dry-run]
+
+machine.json lists this capability only after this install succeeds, so the build names it with --with."""
+import os
 import subprocess
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
-from steward import paths  # noqa: E402
-
-argv = [str(paths.framework_root() / "bin" / "steward"), "toolbox", "build"]
+CATALOG = Path(__file__).resolve().parents[1]
+LIB = str(CATALOG.parent / "lib")
+old = os.environ.get("PYTHONPATH")
+env = {**os.environ, "PYTHONPATH": LIB + (os.pathsep + old if old else "")}
+argv = [sys.executable, str(CATALOG / "toolbox" / "commands" / "toolbox"), "build", "--with", "reverse-engineering"]
 if "--dry-run" in sys.argv[1:]:
     argv.append("--dry-run")
-sys.exit(subprocess.run(argv).returncode)
+sys.exit(subprocess.run(argv, env=env).returncode)

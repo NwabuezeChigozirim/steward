@@ -4,6 +4,7 @@ capability-shipped skills with references and MCP servers, and steward re add.""
 import hashlib
 import json
 import os
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -78,6 +79,25 @@ class RecipeTest(Env):
         checked = self.fragment("ok", "# @tool t 1\n# @purpose T\n"
                                       "RUN curl -fsSL -o /x https://e.org/x && echo 'h  /x' | sha256sum -c -\n")
         self.assertEqual(tb.problems([base, checked]), [])
+
+    def test_with_counts_a_capability_being_enabled(self):
+        (self.machine.etc / "machine.json").write_text(json.dumps({"name": "t", "capabilities": ["toolbox",
+                                                                                                  "workspaces"]}))
+        self.assertEqual(tb.commands(tb.fragments()), {})
+        including = tb.commands(tb.fragments(["reverse-engineering"]))
+        self.assertEqual(set(including), {"ghidra-headless", "apktool", "rea"})
+        with self.assertRaises(ConfigError):
+            tb.fragments(["no-such-capability"])
+
+    def test_installs_run_before_the_command_is_known(self):
+        (self.machine.etc / "machine.json").write_text(json.dumps({"name": "t", "capabilities": ["workspaces"]}))
+        env = dict(os.environ, PYTHONPATH="")
+        for capability in ("toolbox", "reverse-engineering"):
+            result = subprocess.run([str(ROOT / "catalog" / capability / "install"), "--dry-run"],
+                                    capture_output=True, text=True, env=env, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("steward-toolbox:", result.stdout)
+        self.assertIn("rea", result.stdout)
 
     def test_settings(self):
         self.assertEqual(tb.settings()["network"], "bridge")
