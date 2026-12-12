@@ -7,12 +7,13 @@ import json
 import re
 from dataclasses import dataclass, field
 
-AGENTS = ("claude-code", "codex", "cursor")
+AGENTS = ("claude-code", "codex", "cursor", "grok")
 EVENTS = ("session-start", "prompt", "before-tool", "after-tool", "tool-failed", "session-end")
 
-SHELL_TOOLS = {"Bash", "Shell", "exec_command", "shell"}
-EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "Delete", "StrReplace"}
-QUESTION_TOOLS = {"AskUserQuestion", "request_user_input", "AskQuestion", "askQuestion"}
+SHELL_TOOLS = {"Bash", "Shell", "exec_command", "shell", "run_terminal_command"}
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "Delete", "StrReplace",
+              "search_replace", "hashline_edit", "write"}
+QUESTION_TOOLS = {"AskUserQuestion", "request_user_input", "AskQuestion", "askQuestion", "ask_user_question"}
 PATH_KEYS = ("file_path", "path", "target_file", "filePath", "notebook_path")
 PATCH_FILE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", re.M)
 
@@ -72,5 +73,8 @@ def context_output(agent: str, event: str, text: str) -> str:
     """What a hook prints to add text to the agent's context at session start."""
     if agent == "cursor":
         return json.dumps({"additional_context": text})
+    if agent == "grok":
+        # Grok reads only a top-level systemMessage from SessionStart and observe-only events.
+        return json.dumps({"systemMessage": text})
     name = "SessionStart" if event == "session-start" else "UserPromptSubmit"
     return json.dumps({"hookSpecificOutput": {"hookEventName": name, "additionalContext": text}})

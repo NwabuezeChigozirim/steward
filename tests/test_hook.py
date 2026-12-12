@@ -29,6 +29,14 @@ def codex_tool(command):
             "tool_input": {"command": command}, "tool_use_id": "e1"}
 
 
+
+def grok_tool(command):
+    """Grok sends camelCase keys and Claude's snake_case aliases (docs/user-guide/10-hooks.md)."""
+    return {"hookEventName": "pre_tool_use", "hook_event_name": "PreToolUse", "sessionId": "g1", "session_id": "g1",
+            "cwd": "/tmp", "workspaceRoot": "/tmp", "permissionMode": "default", "toolName": "run_terminal_command",
+            "tool_name": "run_terminal_command", "toolInput": {"command": command},
+            "tool_input": {"command": command}, "toolUseId": "u1", "toolInputTruncated": False}
+
 GOOD_QUESTION = {"questions": [{"question": "Which format?", "header": "Format", "multiSelect": False, "options": [
     {"label": "JSON (Recommended)", "description": "Strict. PRO: no extra package. CON: no comments. Undo: easy"},
     {"label": "TOML", "description": "PRO: comments. CON: looser. Undo: easy"}]}]}
@@ -63,14 +71,15 @@ class BeforeToolTest(HookCase):
     def test_block_exits_2_with_message_for_every_agent(self):
         for agent, payload in (("claude-code", claude_tool("docker inspect web")),
                                ("cursor", cursor_tool("docker inspect web")),
-                               ("codex", codex_tool("docker inspect web"))):
+                               ("codex", codex_tool("docker inspect web")),
+                               ("grok", grok_tool("docker inspect web"))):
             result = self.hook(agent, "before-tool", payload)
             self.assertEqual(result.returncode, 2, agent)
             self.assertIn("secret-output", result.stderr)
             self.assertIn("--format", result.stderr)
         logged = self.events()
-        self.assertEqual([e["kind"] for e in logged], ["blocked"] * 3)
-        self.assertEqual({e["agent"] for e in logged}, {"claude-code", "cursor", "codex"})
+        self.assertEqual([e["kind"] for e in logged], ["blocked"] * 4)
+        self.assertEqual({e["agent"] for e in logged}, {"claude-code", "cursor", "codex", "grok"})
         self.assertNotIn("example.org", json.dumps(logged))
 
     def test_allow_exits_0_quietly(self):
@@ -140,6 +149,8 @@ class OtherEventsTest(HookCase):
         cursor = json.loads(self.hook("cursor", "session-start", {"session_id": "c"}).stdout)
         self.assertEqual(cursor["env"], {"STEWARD_AGENT": "cursor"})
         self.assertIn("2 open to-dos", cursor["additional_context"])
+        grok = json.loads(self.hook("grok", "session-start", {"session_id": "g", "source": "new"}).stdout)
+        self.assertIn("2 open to-dos", grok["systemMessage"])
 
     def test_claude_env_file(self):
         env_file = self.machine.home / "claude.env"

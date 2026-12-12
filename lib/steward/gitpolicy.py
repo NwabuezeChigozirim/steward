@@ -16,11 +16,11 @@ from steward import paths
 from steward.config import ConfigError, read_object
 
 ATTRIBUTION_LINE = re.compile(
-    r"^[\s'\"]*co-authored-by:[^\n]*(claude|cursor|codex|copilot|devin|anthropic\.com|openai\.com|cursoragent)[^\n]*$"
-    r"|^[^\n]*generated with[\s\[]*(claude code|cursor|codex|copilot)[^\n]*$",
+    r"^[\s'\"]*co-authored-by:[^\n]*(claude|cursor|codex|copilot|devin|grok|anthropic\.com|openai\.com|x\.ai|cursoragent)[^\n]*$"
+    r"|^[^\n]*generated with[\s\[]*(claude code|cursor|codex|copilot|grok)[^\n]*$",
     re.I | re.M)
-AGENT_NAME = re.compile(r"^(claude|cursor|codex|copilot|devin|cursor agent)([\s-]+(agent|code|bot))?$", re.I)
-AGENT_EMAIL = re.compile(r"@(anthropic|cursor|openai)\.com$|cursoragent|@users\.noreply\.cursor\.com$", re.I)
+AGENT_NAME = re.compile(r"^(claude|cursor|codex|copilot|devin|grok|cursor agent)([\s-]+(agent|code|bot|build))?$", re.I)
+AGENT_EMAIL = re.compile(r"@(anthropic|cursor|openai)\.com$|@x\.ai$|cursoragent|@users\.noreply\.cursor\.com$", re.I)
 
 
 def strip_attribution(message: str) -> tuple[str, list[str]]:

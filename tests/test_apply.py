@@ -221,6 +221,57 @@ class RenderTest(EnvironmentCase):
         self.assertTrue(any("no plugin validator" in n for n in notes))
 
 
+
+class GrokRenderTest(EnvironmentCase):
+    def setUp(self):
+        super().setUp()
+        self.agents_json({"agents": ["claude-code", "grok"], "skills": ["operator-decisions", "steward", "todo"],
+                          "review_agent": "claude-code",
+                          "mcp": {"rea": {"command": "/usr/local/bin/rea"},
+                                  "web": {"url": "http://127.0.0.1:8000/mcp",
+                                          "secret_env": {"WEB_TOKEN": "web.token"}}}})
+
+    def test_everything_enforced_from_one_root_owned_file(self):
+        _, artifacts = render.render_all(agents.load())
+        targets = {a.target: a for a in artifacts if a.target and a.agent == "grok"}
+        self.assertEqual(sorted(targets), ["/etc/grok/requirements.toml", "/etc/grok/rules/00-steward.md"])
+        self.assertEqual(targets["/etc/grok/rules/00-steward.md"].link, "/var/lib/steward/AGENTS.md")
+        data = tomllib.loads(targets["/etc/grok/requirements.toml"].content)
+        self.assertEqual(data["paths"]["extra_rule_dirs"], ["/etc/grok/rules"])
+        self.assertEqual(data["plugins"]["paths"], ["/var/lib/steward/plugins/grok/steward"])
+        self.assertEqual(set(data["hooks"]), {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse",
+                                              "PostToolUseFailure", "SessionEnd"})
+        handler = data["hooks"]["PreToolUse"][0]["hooks"][0]
+        self.assertEqual(handler["type"], "command")
+        self.assertTrue(handler["command"].endswith("steward-hook --agent grok before-tool"))
+
+    def test_plugin_and_mcp_never_hold_secrets(self):
+        _, artifacts = render.render_all(agents.load())
+        by_path = {a.staged: a.content for a in artifacts}
+        for skill in ("steward", "todo", "operator-decisions"):
+            self.assertIn(f"plugins/grok/steward/skills/{skill}/SKILL.md", by_path)
+        self.assertIn("name: todo", by_path["plugins/grok/steward/commands/todo.md"])
+        servers = json.loads(by_path["plugins/grok/steward/.mcp.json"])["mcpServers"]
+        self.assertEqual(servers["rea"]["args"], ["mcp-run", "rea"])
+        self.assertTrue(servers["web"]["headersHelper"].endswith("steward mcp-headers web"))
+        self.assertNotIn("WEB_TOKEN", by_path["plugins/grok/steward/.mcp.json"])
+        self.assertNotIn("web.token", by_path["plugins/grok/steward/.mcp.json"])
+
+    def test_validation_passes_and_catches_unparsable_requirements(self):
+        _, artifacts = render.render_all(agents.load())
+        with tempfile.TemporaryDirectory() as scratch:
+            render.write_tree(artifacts, Path(scratch))
+            problems, _ = render.validate(Path(scratch), artifacts)
+        self.assertEqual([p for p in problems if "grok" in p[0]], [])
+        for artifact in artifacts:
+            if artifact.staged == "enforcement/grok/etc/grok/requirements.toml":
+                artifact.content = "[paths\nextra_rule_dirs = 1"
+        with tempfile.TemporaryDirectory() as scratch:
+            render.write_tree(artifacts, Path(scratch))
+            problems, _ = render.validate(Path(scratch), artifacts)
+        self.assertIn("enforcement/grok/etc/grok/requirements.toml", {s for s, _ in problems})
+
+
 class ApplyCommandTest(unittest.TestCase):
     def setUp(self):
         self.machine = Machine()

@@ -16,7 +16,7 @@ from pathlib import Path
 from steward import paths
 from steward.config import ConfigError, read_object
 
-KNOWN_AGENTS = ("claude-code", "codex", "cursor")
+KNOWN_AGENTS = ("claude-code", "codex", "cursor", "grok")
 NAME = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 # Vendor status commands only. Never read credential files or scrape tokens (D101).
@@ -24,6 +24,7 @@ SIGN_IN_STATUS = {
     "claude-code": ("claude", "auth", "status"),
     "codex": ("codex", "login", "status"),
     "cursor": ("cursor-agent", "status"),
+    "grok": ("grok", "models"),
 }
 SIGNED_OUT_MARKERS = ("not logged in", "not authenticated", "logged out")
 
@@ -182,7 +183,7 @@ def _cli_env() -> dict[str, str]:
 
 
 def detected(home: Path | None = None) -> list[str]:
-    """Harnesses installed on this machine (D99). Order is Claude Code, Codex, Cursor."""
+    """Harnesses installed on this machine (D99). Order is Claude Code, Codex, Cursor, Grok."""
     home = paths.admin_home() if home is None else home
     path = _cli_env()["PATH"]
     found = []
@@ -192,6 +193,8 @@ def detected(home: Path | None = None) -> list[str]:
         found.append("codex")
     if (home / ".cursor").exists() or shutil.which("cursor-agent", path=path) or shutil.which("cursor", path=path):
         found.append("cursor")
+    if (home / ".grok").exists() or shutil.which("grok", path=path):
+        found.append("grok")
     return found
 
 
