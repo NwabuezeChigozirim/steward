@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+"""Install toolbox: build the shared image and its shims (D106). Usage: install [--dry-run]"""
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import paths  # noqa: E402
+
+argv = [str(paths.framework_root() / "bin" / "steward"), "toolbox", "build"]
+if "--dry-run" in sys.argv[1:]:
+    argv.append("--dry-run")
+sys.exit(subprocess.run(argv).returncode)

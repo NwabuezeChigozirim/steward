@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+# @check    toolbox-image
+# @summary  The toolbox recipe is valid, its image is built, and its shims are in place
+#
+# Reads the recipe (D106): fragment problems, an image older than the recipe or
+# missing, shims that are missing or no longer linked, and the toolbox home.
+import os
+import subprocess
+import sys
+
+from steward import paths
+from steward import toolbox as tb
+from steward.checks import finding
+from steward.config import ConfigError
+
+try:
+    found = tb.fragments()
+    problems = tb.problems(found)
+    tb.settings()
+except ConfigError as error:
+    finding(str(paths.config_file("toolbox")), str(error), "Fix the file")
+    sys.exit(1)
+failed = False
+for problem in problems:
+    finding("toolbox recipe", problem, "Fix the fragment, then steward toolbox build")
+    failed = True
+current = tb.current()
+wanted = tb.image(tb.recipe(found))
+if not current.get("image"):
+    finding("toolbox image", "is not built", "steward toolbox build")
+    sys.exit(1)
+if current["image"] != wanted and not problems:
+    finding("toolbox image", f"{current['image']} is older than the recipe ({wanted})", "steward toolbox build")
+    failed = True
+if subprocess.run(["docker", "image", "inspect", current["image"]], capture_output=True).returncode != 0:
+    finding("toolbox image", f"{current['image']} is missing from Docker", "steward toolbox build")
+    failed = True
+for command in current.get("commands", {}):
+    link = tb.bin_dir() / command
+    shim = tb.shim_dir() / command
+    if not shim.is_file() or not (link.is_symlink() and os.readlink(link) == str(shim)):
+        finding(str(link), f"does not link to the toolbox shim {shim}", "steward toolbox build")
+        failed = True
+if not tb.home_dir().is_dir():
+    finding(str(tb.home_dir()), "is missing", "steward toolbox build")
+    failed = True
+sys.exit(1 if failed else 0)

@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+# @command  toolbox
+# @summary  Build and run the shared toolbox image of everyday agent tools
+# @writes   yes
+# @risk     medium
+#
+# Usage: steward toolbox status
+#        steward toolbox list [--json]
+#        steward toolbox build [--dry-run]
+#        steward toolbox run [--network none|bridge] -- <command> [args...]
+#        steward toolbox shell [--network none|bridge]
+#        steward toolbox prune [--dry-run]
+#        steward toolbox exec <command> [args...]     (what the shims call)
+#
+# build assembles the recipe (base, enabled capabilities' fragments, then the
+# machine's own), builds steward-toolbox:<recipe hash> inside a ceiling, writes
+# a shim for each tool command and links it into /usr/local/bin, and removes
+# toolbox images older than the previous one. run and exec start a container
+# that is removed when the command ends (D106).
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+from steward import EXIT_FAILED, EXIT_REFUSED, EXIT_USAGE, events, paths, todos
+from steward import toolbox as tb
+from steward.config import ConfigError
+
+BUILD_CPUS, BUILD_MEMORY = "4", "6G"
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward toolbox: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def docker(*args: str, timeout: int = 120) -> subprocess.CompletedProcess:
+    return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout)
+
+
+def image_exists(name: str) -> bool:
+    return docker("image", "inspect", name).returncode == 0
+
+
+def toolbox_images() -> list[str]:
+    result = docker("image", "ls", "--filter", f"label={tb.LABEL}=1", "--format", "{{.Repository}}:{{.Tag}}")
+    return sorted(line for line in result.stdout.split() if line.startswith(tb.REPOSITORY + ":"))
+
+
+def require_valid() -> tuple[list, str]:
+    found = tb.fragments()
+    problems = tb.problems(found)
+    if problems:
+        raise ConfigError("the toolbox recipe is not valid:\n  " + "\n  ".join(problems))
+    return found, tb.recipe(found)
+
+
+def is_our_shim(link: Path) -> bool:
+    return link.is_symlink() and Path(os.readlink(link)).parent == tb.shim_dir()
+
+
+def plan_shims(wanted: list[str]) -> tuple[list[str], list[str]]:
+    """(commands whose /usr/local/bin name is taken by something else, our shims no longer wanted)."""
+    taken = [c for c in wanted
+             if (tb.bin_dir() / c).exists() or (tb.bin_dir() / c).is_symlink()
+             if not is_our_shim(tb.bin_dir() / c)]
+    stale = sorted(p.name for p in tb.shim_dir().glob("*")) if tb.shim_dir().is_dir() else []
+    return taken, [name for name in stale if name not in wanted]
+
+
+def write_shims(wanted: list[str], stale: list[str]) -> None:
+    tb.shim_dir().mkdir(parents=True, exist_ok=True)
+    os.chmod(tb.shim_dir().parent, 0o755)
+    for command in wanted:
+        shim = tb.shim_dir() / command
+        shim.write_text(tb.shim_text(command), encoding="utf-8")
+        shim.chmod(0o755)
+        link = tb.bin_dir() / command
+        if link.is_symlink():
+            link.unlink()
+        os.symlink(shim, link)
+    for command in stale:
+        link = tb.bin_dir() / command
+        if is_our_shim(link):
+            link.unlink()
+        (tb.shim_dir() / command).unlink(missing_ok=True)
+
+
+def prepare_home() -> None:
+    uid, gid, _user = tb.account()
+    home = tb.home_dir()
+    home.mkdir(parents=True, exist_ok=True)
+    os.chown(home, uid, gid)
+    home.chmod(0o750)
+
+
+def prune(keep: set[str], dry_run: bool) -> list[str]:
+    removed = []
+    for name in toolbox_images():
+        if name in keep:
+            continue
+        if not dry_run and docker("image", "rm", name).returncode != 0:
+            continue  # still used by a running container; next prune takes it
+        removed.append(name)
+    return removed
+
+
+def build(opts) -> int:
+    found, text = require_valid()
+    name = tb.image(text)
+    wanted = sorted(tb.commands(found))
+    taken, stale = plan_shims(wanted)
+    if taken:
+        raise ConfigError("these names are already taken in " + str(tb.bin_dir()) + ": " + ", ".join(taken)
+                          + ". Rename the @command or remove the host tool with the operator's approval")
+    before = tb.current()
+    if opts.dry_run:
+        state = "already built" if image_exists(name) else "would be built"
+        print(f"Image {name} {state} from {len(found)} fragments; shims: {', '.join(wanted) or 'none'}"
+              + (f"; would remove shims {', '.join(stale)}" if stale else ""))
+        return 0
+    if not image_exists(name):
+        with tempfile.TemporaryDirectory(prefix="steward-toolbox-") as context:
+            dockerfile = Path(context) / "Dockerfile"
+            dockerfile.write_text(text, encoding="utf-8")
+            argv = [str(paths.framework_root() / "bin" / "steward"), "run", "--cpus", BUILD_CPUS, "--memory",
+                    BUILD_MEMORY, "--", "docker", "build", "--label", f"{tb.LABEL}=1", "-t", name,
+                    "-f", str(dockerfile), context]
+            print(f"Building {name} (this can take several minutes the first time)", flush=True)
+            if subprocess.run(argv).returncode != 0:
+                print(f"steward toolbox: the build failed; {before.get('image') or 'no image'} stays in use",
+                      file=sys.stderr)
+                return EXIT_FAILED
+    prepare_home()
+    write_shims(wanted, stale)
+    previous = before.get("image") if before.get("image") != name else before.get("previous")
+    tb.save_current({"image": name, "previous": previous,
+                     "built": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                     "commands": tb.commands(found), "tools": tb.catalogue(found)})
+    removed = prune({name, previous} - {None}, False)
+    events.record_anywhere("manual", todos.current_agent(), f"toolbox built: {name}")
+    print(f"Toolbox {name} is current. Commands: {', '.join(wanted) or 'none'}."
+          + (f" Removed old images: {', '.join(removed)}." if removed else ""))
+    return 0
+
+
+def run_container(command: list[str], network: str | None, tty: bool) -> int:
+    current = tb.current()
+    if not current.get("image"):
+        raise ConfigError("the toolbox is not built yet: steward toolbox build")
+    uid, gid, _user = tb.account()
+    args = tb.docker_args(command, Path.cwd(), tb.settings(), current["image"], uid, gid, network=network,
+                          interactive=True, tty=tty)
+    os.execvp("docker", args)
+    return EXIT_FAILED
+
+
+def status() -> int:
+    found = tb.fragments()
+    problems = tb.problems(found)
+    current = tb.current()
+    wanted = tb.image(tb.recipe(found))
+    print(f"Recipe:  {len(found)} fragments -> {wanted}" + (" (not valid)" if problems else ""))
+    for problem in problems:
+        print(f"  problem: {problem}")
+    print(f"Current: {current.get('image') or 'not built'}" + (f", built {current['built']}" if current else ""))
+    if current.get("image") and current["image"] != wanted:
+        print("  The recipe changed since the last build: steward toolbox build")
+    elif current.get("image") and not image_exists(current["image"]):
+        print("  The image is missing: steward toolbox build")
+    running = docker("ps", "--filter", f"label={tb.RUN_LABEL}=1", "--format", "{{.Names}}").stdout.split()
+    print(f"Running: {len(running)} toolbox container(s)")
+    config = tb.settings()
+    print(f"Limits:  {config['cpus']} CPUs, {config['memory_mib']} MiB, network {config['network']} by default")
+    return 0
+
+
+def listing(as_json: bool) -> int:
+    rows = tb.catalogue(tb.fragments())
+    if as_json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    current = tb.current()
+    built = {command for command in current.get("commands", {})}
+    for row in rows:
+        commands = ", ".join(c + ("" if c in built else " (not built)") for c in row["commands"]) or "-"
+        print(f"  {row['name']:<14} {row['version']:<34} {commands}")
+        print(f"  {'':<14} {row['purpose']} [{row['from']}]")
+    return 0
+
+
+def main(args: list[str]) -> int:
+    if args[:1] == ["exec"]:
+        if len(args) < 2:
+            print("steward toolbox: exec needs a command", file=sys.stderr)
+            return EXIT_USAGE
+        try:
+            known = tb.current().get("commands", {})
+            if args[1] not in known:
+                print(f"steward toolbox: {args[1]} is not a toolbox command (steward toolbox list)", file=sys.stderr)
+                return EXIT_USAGE
+            return run_container(args[1:], None, tb.interactive_terminal())
+        except ConfigError as error:
+            print(f"steward toolbox: {error}", file=sys.stderr)
+            return EXIT_FAILED
+    parser = Parser(prog="steward toolbox", add_help=False)
+    actions = parser.add_subparsers(dest="action", required=True, parser_class=Parser)
+    actions.add_parser("status", add_help=False)
+    actions.add_parser("list", add_help=False).add_argument("--json", action="store_true")
+    actions.add_parser("build", add_help=False).add_argument("--dry-run", action="store_true")
+    actions.add_parser("prune", add_help=False).add_argument("--dry-run", action="store_true")
+    for name in ("run", "shell"):
+        sub = actions.add_parser(name, add_help=False)
+        sub.add_argument("--network", choices=tb.NETWORKS)
+        if name == "run":
+            sub.add_argument("command", nargs=argparse.REMAINDER)
+    opts = parser.parse_args(args)
+    try:
+        if opts.action == "status":
+            return status()
+        if opts.action == "list":
+            return listing(opts.json)
+        if opts.action == "build":
+            return build(opts)
+        if opts.action == "prune":
+            current = tb.current()
+            keep = {current.get("image"), current.get("previous")} - {None}
+            removed = prune(keep, opts.dry_run)
+            verb = "Would remove" if opts.dry_run else "Removed"
+            print(f"{verb}: {', '.join(removed)}" if removed else "Nothing to remove")
+            return 0
+        if opts.action == "shell":
+            return run_container(["bash"], opts.network, True)
+        command = opts.command[1:] if opts.command[:1] == ["--"] else opts.command
+        if not command:
+            print("steward toolbox: run needs a command after --", file=sys.stderr)
+            return EXIT_USAGE
+        return run_container(command, opts.network, tb.interactive_terminal())
+    except ConfigError as error:
+        print(f"steward toolbox: {error}", file=sys.stderr)
+        return EXIT_REFUSED
+
+
+sys.exit(main(sys.argv[1:]))

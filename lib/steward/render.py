@@ -9,7 +9,7 @@ import os
 import shutil
 import subprocess
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from steward import VERSION, agents, commands, paths
@@ -39,6 +39,7 @@ class Context:
     subagents: list[dict]
     admin_home: Path
     version: str = VERSION
+    skill_files: dict[str, dict[str, str]] = field(default_factory=dict)
 
     def hook_command(self, agent: str, event: str) -> str:
         return f"{Path(self.steward_bin).parent / 'steward-hook'} --agent {agent} {event}"
@@ -59,13 +60,16 @@ def build_context(config: agents.AgentsConfig) -> Context:
                 policy += "\n" + text + "\n"
     skills = {name: (root / "core" / "skills" / name / "SKILL.md").read_text(encoding="utf-8")
               for name in config.skills}
+    skill_files = {name: supporting_files(root / "core" / "skills" / name) for name in config.skills}
     slash = agents.slash_commands()
     subagents = []
     for capability_name, capability in paths.enabled_capability_dirs():
         skill_root = capability / "skills"
         if skill_root.is_dir():
             for folder in sorted(path for path in skill_root.iterdir() if (path / "SKILL.md").is_file()):
-                skills.setdefault(folder.name, (folder / "SKILL.md").read_text(encoding="utf-8"))
+                if folder.name not in skills:
+                    skills[folder.name] = (folder / "SKILL.md").read_text(encoding="utf-8")
+                    skill_files[folder.name] = supporting_files(folder)
         for entry in commands.discover([(capability_name, capability / "commands")]):
             if entry.valid and entry.name not in {item["name"] for item in slash}:
                 slash.append({"name": entry.name, "summary": entry.summary,
@@ -76,7 +80,7 @@ def build_context(config: agents.AgentsConfig) -> Context:
                 subagents.append({"name": path.stem, "text": path.read_text(encoding="utf-8")})
     return Context(steward_bin=str(root / "bin" / "steward"), policy_target=POLICY_TARGET, policy_text=policy,
                    skills=skills, slash_commands=slash, mcp=config.mcp, subagents=subagents,
-                   admin_home=paths.admin_home())
+                   admin_home=paths.admin_home(), skill_files={k: v for k, v in skill_files.items() if v})
 
 
 def load_adapter(agent: str):
@@ -110,6 +114,22 @@ def write_tree(artifacts: list[Artifact], root: Path) -> None:
             path.write_text(artifact.content, encoding="utf-8")
 
 
+SKILL_REFERENCE_DIRS = ("references",)
+SKILL_FIELDS = {"name", "description", "license", "metadata"}
+
+
+def supporting_files(folder: Path) -> dict[str, str]:
+    """A skill's reference documents (references/**/*.md), keyed by path relative to the skill folder."""
+    found = {}
+    for directory in SKILL_REFERENCE_DIRS:
+        base = folder / directory
+        if base.is_dir() and not base.is_symlink():
+            for path in sorted(base.rglob("*.md")):
+                if path.is_file() and not path.is_symlink():
+                    found[str(path.relative_to(folder))] = path.read_text(encoding="utf-8")
+    return found
+
+
 def _frontmatter(text: str) -> dict[str, str]:
     lines = text.splitlines()
     if not lines or lines[0] != "---" or "---" not in lines[1:]:
@@ -117,6 +137,8 @@ def _frontmatter(text: str) -> dict[str, str]:
     end = lines[1:].index("---") + 1
     fields = {}
     for line in lines[1:end]:
+        if not line.strip() or line[0].isspace():
+            continue  # nested values belong to the key above (metadata)
         key, _, value = line.partition(":")
         fields[key.strip()] = value.strip()
     return fields
@@ -140,9 +162,10 @@ def validate(root: Path, artifacts: list[Artifact]) -> tuple[list[tuple[str, str
                     problems.append((artifact.staged, "skill name must equal its folder name"))
                 if not fields.get("description"):
                     problems.append((artifact.staged, "skill needs a description"))
-                extra = sorted(set(fields) - {"name", "description"})
+                extra = sorted(set(fields) - SKILL_FIELDS)
                 if extra:
-                    problems.append((artifact.staged, f"portable skills use only name and description, not {extra}"))
+                    problems.append((artifact.staged, "portable skills use only name, description, license and "
+                                                      f"metadata, not {extra}"))
         except (json.JSONDecodeError, tomllib.TOMLDecodeError, ValueError) as error:
             problems.append((artifact.staged, f"does not parse: {error}"))
     for agent in sorted({a.agent for a in artifacts} - {"steward"}):

@@ -205,7 +205,7 @@ There is no state file. `steward status` prints the live facts (principle 6).
 
 `agents.json` is strict when it exists. Its keys are `agents`, `skills`, `review_agent`, and `mcp`. `review_agent` is one of the listed harnesses. When the file is missing, D99 wires only the harnesses that are installed: Claude Code when `~/.claude` exists, Codex when `~/.codex` exists, and Cursor when `~/.cursor` exists or `cursor-agent` or `cursor` is on `PATH`. The review agent is Claude Code when that harness is among them, otherwise the first one that is installed.
 
-`secret_env` on an MCP server maps an environment variable to a file name in the secrets home. A local server has `command` (an absolute path) and optional `args`; `mcp-run` reads `secret_env` at launch. An HTTP server has `url` instead of `command`, and exactly one `secret_env` entry for the bearer. The url is `https://<host>/mcp`, or `http://` on loopback. Adapters write the url and the variable name into each harness. They do not write the token.
+`secret_env` on an MCP server maps an environment variable to a file name in the secrets home. A local server has `command` (an absolute path) and optional `args`; `mcp-run` reads `secret_env` at launch. An HTTP server has `url` instead of `command`, and exactly one `secret_env` entry for the bearer. The url is `https://<host>/mcp`, or `http://` on loopback. Adapters write the url and the variable name into each harness. They do not write the token. An enabled capability may also ship local servers, with no secrets, in its own `mcp.json` (D106); `agents.json` wins a name clash, and `mcp-run` starts both kinds.
 
 ## 6. The canonical model
 
@@ -297,6 +297,8 @@ Nothing moves in this revision. After the operator answers section 9, each capab
 | `private-web` | Move to the optional catalog | It needs all three platform slots (D59) |
 | `resource-limits` | Move to the optional catalog | Ceilings are per machine (D62–D65). `container-limits` and `unbounded-job` move with it. The core policy keeps the one-line rule, so principle 11 is written until the capability is enabled |
 | `secrets` | Keep built in | Principle 14 and D49–D51 are one surface. Fold the index, the home, the commands, and `secrets-index` into the core. The index stores no values. D52 stays deferred |
+| `toolbox` (D106) | In the optional catalog | One shared image of everyday agent tools, run in throwaway containers. Needs `workspaces` |
+| `reverse-engineering` (D107) | In the optional catalog | REA, Ghidra, JADX and Apktool in the toolbox, REA's skill and MCP server for every agent |
 | `tools` | Move to the optional catalog | The registry, pinned installs, and the package list (D79–D82) are optional. The reserved tool home stays |
 | `traefik` | Move to the optional catalog | It fills the ingress slot |
 | `workspaces` | Move to the optional catalog | The project account and the registry (D66–D68) are a machine choice. Project to-dos already travel inside the project |

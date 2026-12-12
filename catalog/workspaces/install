@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Install workspaces: the acl package when missing, and a default ACL on the workspace root so files created by
-root stay editable by the workspace account. Usage: install [--dry-run]"""
+"""Install workspaces: the workspace account when missing (a system account with no login shell), the acl package
+when missing, and a default ACL on the workspace root so files created by root stay editable by the workspace
+account. Usage: install [--dry-run]"""
 import os
+import pwd
 import shutil
 import subprocess
 import sys
@@ -19,7 +21,19 @@ except ConfigError as error:
     sys.exit(3)
 root, user = paths.workspaces_root(), config["user"]
 spec = f"u:{user}:rwX,g:{user}:rwX"
+
+
+def account_exists(name: str) -> bool:
+    try:
+        pwd.getpwnam(name)
+        return True
+    except KeyError:
+        return False
+
+
 if "--dry-run" in sys.argv[1:]:
+    if not account_exists(user):
+        print(f"Would create the system account {user} (home {root}, no login shell, not copying skeleton files)")
     if not shutil.which("setfacl"):
         print("Would install the acl package from the system's signed apt repository")
     print(f"Would set the default ACL {spec} on {root} and every folder below it")
@@ -27,6 +41,10 @@ if "--dry-run" in sys.argv[1:]:
 if not root.is_dir():
     print(f"workspaces: {root} does not exist", file=sys.stderr)
     sys.exit(3)
+if not account_exists(user):
+    subprocess.run(["useradd", "--system", "--user-group", "--home-dir", str(root), "--no-create-home",
+                    "--shell", "/usr/sbin/nologin", user], check=True)
+    print(f"Created the system account {user}")
 if not shutil.which("setfacl"):
     subprocess.run(["apt-get", "install", "-y", "acl"], check=True, env={**os.environ, "DEBIAN_FRONTEND": "noninteractive"})
 subprocess.run(["setfacl", "-R", "-d", "-m", spec, str(root)], check=True)

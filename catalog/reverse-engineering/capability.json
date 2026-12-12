@@ -1,0 +1,7 @@
+{
+  "_note": "Study binaries, APKs and apps and rebuild from them with REA, run in the shared toolbox (D107).",
+  "name": "reverse-engineering",
+  "summary": "Study binaries, APKs and apps with REA (Reverse Engineer Anything) and rebuild from what you learn",
+  "requires": ["toolbox", "workspaces"],
+  "settings": ["toolbox", "workspaces"]
+}
