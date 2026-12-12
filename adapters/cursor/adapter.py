@@ -70,6 +70,8 @@ def render(context: Context) -> list[Artifact]:
     ]
     for name, text in context.skills.items():
         artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/skills/{name}/SKILL.md", None, text))
+        for relative, body in getattr(context, "skill_files", {}).get(name, {}).items():
+            artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/skills/{name}/{relative}", None, body))
     for command in context.slash_commands:
         artifacts.append(Artifact(AGENT, "experience", f"{PLUGIN}/commands/{command['name']}.md", None,
                                   command_file(command)))

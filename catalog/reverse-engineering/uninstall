@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Uninstall reverse-engineering: nothing of its own runs. Once it is disabled, steward toolbox build drops REA
+from the image and steward apply drops the skill and MCP server. Projects and their targets stay.
+Usage: uninstall [--dry-run]"""
+import sys
+
+if "--dry-run" in sys.argv[1:]:
+    print("Would leave projects and targets alone; run steward toolbox build and steward apply after disabling")
+    sys.exit(0)
+print("Disabled. Run steward toolbox build and steward apply to drop REA from the toolbox and the agents.")

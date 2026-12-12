@@ -1,5 +1,5 @@
 """The capability contract (D25, D97). One folder holds the policy, commands, checks, guards,
-skills, and subagents a capability adds, plus install and uninstall."""
+skills, subagents and local MCP servers (mcp.json, D107) a capability adds, plus install and uninstall."""
 
 import os
 import re
@@ -56,7 +56,20 @@ def folder_problems(root: Path) -> list[str]:
     problems += _guards(root)
     problems += _skills(root)
     problems += _agents(root)
+    problems += _mcp(root)
     return problems
+
+
+def _mcp(root: Path) -> list[str]:
+    path = root / "mcp.json"
+    if not path.is_file():
+        return []
+    from steward import agents  # agents imports paths, which needs no contract; import late to stay light
+    try:
+        agents.capability_servers(path)
+    except ConfigError as error:
+        return [f"mcp.json: {error}"]
+    return []
 
 
 def _commands_and_checks(root: Path) -> list[str]:
@@ -94,6 +107,9 @@ def _skills(root: Path) -> list[str]:
         if fields is None:
             problems.append(f"skills/{path.name}: SKILL.md needs name and description frontmatter")
             continue
+        extra = sorted(set(fields) - {"name", "description", "license", "metadata"})
+        if extra:
+            problems.append(f"skills/{path.name}: frontmatter uses only name, description, license and metadata")
         if fields.get("name") != path.name:
             problems.append(f"skills/{path.name}: name must equal the folder name")
         if not fields.get("description"):
@@ -122,6 +138,8 @@ def _frontmatter(text: str) -> dict[str, str] | None:
     end = lines[1:].index("---") + 1
     fields = {}
     for line in lines[1:end]:
+        if not line.strip() or line[0].isspace():
+            continue  # nested values belong to the key above (metadata)
         key, _, value = line.partition(":")
         fields[key.strip()] = value.strip().strip('"')
     return fields

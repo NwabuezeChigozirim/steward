@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+# @check    rea-skill
+# @summary  REA's vendored skill matches UPSTREAM.json and the toolbox's REA version
+#
+# The skill agents get must be REA's own, unchanged, and from the same release
+# as the rea command in the toolbox (D107).
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+
+from steward.checks import finding
+
+HERE = Path(__file__).resolve().parents[1]
+upstream_path = HERE / "UPSTREAM.json"
+try:
+    upstream = json.loads(upstream_path.read_text(encoding="utf-8"))
+except (OSError, json.JSONDecodeError) as error:
+    finding(str(upstream_path), f"cannot be read: {error}", "Restore it from Git")
+    sys.exit(1)
+failed = False
+skill = HERE / "skills" / "reverse-engineer-anything"
+expected = {**{f"skills/reverse-engineer-anything/{k}": v for k, v in upstream["skill"].items()}, **upstream["files"]}
+present = {str(p.relative_to(HERE)) for p in skill.rglob("*") if p.is_file()}
+for relative, digest in sorted(expected.items()):
+    path = HERE / relative
+    if not path.is_file():
+        finding(str(path), "is missing", "Restore it from Git, or vendor the package again")
+        failed = True
+    elif hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+        finding(str(path), f"differs from rea-agents {upstream['version']}", "Restore it from Git, or vendor again")
+        failed = True
+for extra in sorted(present - set(expected)):
+    finding(str(HERE / extra), "is not part of REA's skill", "Remove it; the skill stays as REA ships it")
+    failed = True
+fragment = (HERE / "toolbox" / "rea.dockerfile").read_text(encoding="utf-8")
+match = re.search(r"rea-agents@([0-9][^\s]*)", fragment)
+if not match or match.group(1) != upstream["version"]:
+    finding(str(HERE / "toolbox" / "rea.dockerfile"),
+            f"installs rea-agents {match.group(1) if match else '?'}, but the skill is from {upstream['version']}",
+            "Vendor the skill from the same release")
+    failed = True
+sys.exit(1 if failed else 0)

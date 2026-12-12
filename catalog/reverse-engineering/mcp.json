@@ -1,0 +1,4 @@
+{
+  "_note": "REA's MCP server, run in the shared toolbox (D107).",
+  "rea": {"command": "/opt/steward-tools/toolbox/bin/rea", "args": ["mcp"]}
+}

@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""Uninstall toolbox: remove the shims and their links. Images and the toolbox home stay until
+`steward toolbox prune` and the operator decide. Usage: uninstall [--dry-run]"""
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import toolbox as tb  # noqa: E402
+
+shims = sorted(tb.shim_dir().glob("*")) if tb.shim_dir().is_dir() else []
+if "--dry-run" in sys.argv[1:]:
+    print(f"Would remove {len(shims)} toolbox shims and their links in {tb.bin_dir()}; "
+          f"the images and {tb.home_dir()} stay")
+    sys.exit(0)
+for shim in shims:
+    link = tb.bin_dir() / shim.name
+    if link.is_symlink() and os.readlink(link) == str(shim):
+        link.unlink()
+    shim.unlink()
+print(f"Removed {len(shims)} toolbox shims. Images and {tb.home_dir()} stay.")

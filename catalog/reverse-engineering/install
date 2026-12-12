@@ -1,0 +1,14 @@
+#!/usr/bin/env python3
+"""Install reverse-engineering: rebuild the toolbox so it holds REA, Ghidra, JADX and Apktool (D107).
+The skill and MCP server reach every agent through steward apply. Usage: install [--dry-run]"""
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import paths  # noqa: E402
+
+argv = [str(paths.framework_root() / "bin" / "steward"), "toolbox", "build"]
+if "--dry-run" in sys.argv[1:]:
+    argv.append("--dry-run")
+sys.exit(subprocess.run(argv).returncode)

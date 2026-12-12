@@ -1,0 +1,22 @@
+{
+  "_note": "Vendored byte-for-byte from the npm package; refresh with the package version in toolbox/rea.dockerfile (D107).",
+  "package": "rea-agents",
+  "version": "7.1.0",
+  "source": "https://registry.npmjs.org/rea-agents/-/rea-agents-7.1.0.tgz",
+  "integrity": "sha512-hUVnKHWF5V2E6S8qFzNsCb80Zy4agVynuv1+4ZzHV0Wt8vVZx2M3OESjrOKORLi5fPYysCnWhAoz4mh+obBkFg==",
+  "skill": {
+    "SKILL.md": "b41ab179ff459f912833efc6cbfd9b1f1ba448fc162098ab1b516dd698fb74e7",
+    "references/android-applications.md": "986822805d66ef34a90bf31dcc8d5767e5580469d1e4bb4606141eb292c7127a",
+    "references/connection-and-recovery.md": "026bf9f3d388d6b143ea4daad5e50d195e85be6f887577ba3ee00a68581c67a2",
+    "references/desktop-build.md": "cebc42b6e07a55d6b66bf245f5910802a339f28476768f3e783fe4326c97a0e3",
+    "references/environments.md": "1be68bc9b15e5ace9b731a64125b64eb457ab0276c7961a41b6fa1240d179007",
+    "references/evidence-workflows.md": "ea6eaf1d11bb6d663503017aabc18e4c82b9f1f0277c35fc41ca63dda26ae602",
+    "references/javascript-applications.md": "2e264fbbb39030affa692553e603f6a28bee0cc822456ebfded836936615fb0c",
+    "references/native-and-artifacts.md": "f7c9590299aedf5c40210ebde3d04cada0c77b18eb93f13862f3545ff9fba5ab",
+    "references/runtime-observation.md": "b194179c7fc8d5128b6c77046190a21dbf8c003365e11ad540224f1ddab33a94"
+  },
+  "files": {
+    "REA-DISCLAIMER.md": "200fed9113e41239ac91d7161db71b00669b9989307ae0e1dce404ccb73265f6",
+    "REA-LICENSE": "798f9e4d18e49b30bf2f12696c8ced73dc4e1413da375a333d01281543a1ea8b"
+  }
+}

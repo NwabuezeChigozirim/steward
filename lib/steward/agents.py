@@ -1,4 +1,7 @@
-"""The one list of agents, skills and MCP servers (design section 8), read strictly from agents.json."""
+"""The one list of agents, skills and MCP servers (design section 8), read strictly from agents.json.
+
+An enabled capability may also ship local MCP servers in its own mcp.json (D107); agents.json wins on a name clash.
+"""
 
 import json
 import os
@@ -216,7 +219,8 @@ def load() -> AgentsConfig:
     if not path.exists():
         chosen = detected()
         review = "claude-code" if "claude-code" in chosen else (chosen[0] if chosen else "")
-        return AgentsConfig(chosen, skills, review, [], "detected harnesses (no agents.json)")
+        return AgentsConfig(chosen, skills, review, merge_mcp([], capability_mcp()),
+                            "detected harnesses (no agents.json)")
     data = read_object(path, {"agents", "skills", "review_agent", "mcp"})
     missing = sorted({"agents", "skills", "review_agent", "mcp"} - set(data))
     if missing:
@@ -225,7 +229,37 @@ def load() -> AgentsConfig:
     chosen_skills = _list_of_names(path, data, "skills", skills)
     if data["review_agent"] not in agents:
         raise ConfigError(f"{path}: review_agent must be one of the listed agents")
-    return AgentsConfig(agents, chosen_skills, data["review_agent"], _mcp(path, data["mcp"]), str(path))
+    servers = _mcp(path, data["mcp"])
+    return AgentsConfig(agents, chosen_skills, data["review_agent"], merge_mcp(servers, capability_mcp()),
+                        str(path))
+
+
+def capability_mcp() -> list[McpServer]:
+    """Local MCP servers that enabled capabilities ship in mcp.json, same format as agents.json's mcp."""
+    servers = []
+    for _name, capability in paths.enabled_capability_dirs():
+        path = capability / "mcp.json"
+        if path.is_file():
+            servers += capability_servers(path)
+    return servers
+
+
+def capability_servers(path: Path) -> list[McpServer]:
+    data = {key: value for key, value in read_object(path, None).items() if key != "_note"}
+    servers = _mcp(path, data)
+    if any(server.http or server.secret_env for server in servers):
+        raise ConfigError(f"{path}: a capability ships local servers only, with no secrets")
+    return servers
+
+
+def merge_mcp(own: list[McpServer], shipped: list[McpServer]) -> list[McpServer]:
+    names = {server.name for server in own}
+    merged = list(own)
+    for server in shipped:
+        if server.name not in names:
+            merged.append(server)
+            names.add(server.name)
+    return sorted(merged, key=lambda server: server.name)
 
 
 def slash_commands() -> list[dict]:

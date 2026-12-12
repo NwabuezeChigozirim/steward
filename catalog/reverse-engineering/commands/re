@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+# @command  re
+# @summary  Bring targets into a reverse-engineering project and check REA is ready
+# @writes   yes
+# @risk     low
+#
+# Usage: steward re add <project> <file> --why "<what it is and why we may study it>" [--name NAME]
+#        steward re list [<project>] [--json]
+#        steward re doctor [ghidra|jadx|...]
+#
+# add copies the file into /home/projects/<project>/targets/ (kept out of Git),
+# owned by the workspace account, and records its name, SHA-256, size, where it
+# came from and why in targets/MANIFEST.json (kept in Git). Toolbox containers,
+# and so REA, see only the project workspaces (D107). doctor runs REA's
+# readiness check for one analysis engine in the toolbox (default: ghidra and jadx).
+import argparse
+import hashlib
+import json
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from steward import EXIT_FAILED, EXIT_REFUSED, EXIT_USAGE, events, paths, todos
+from steward import workspaces as ws
+from steward.config import ConfigError
+
+SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,127}$")
+IGNORE = ["targets/*", "!targets/MANIFEST.json"]
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward re: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def project(name: str) -> Path:
+    folder = paths.workspaces_root() / name
+    if not SAFE_NAME.match(name) or not folder.is_dir():
+        raise ConfigError(f"no project {name} in {paths.workspaces_root()} (steward project new {name} ...)")
+    if not ws.project_file(folder).is_file():
+        raise ConfigError(f"{name} is not registered: steward project register {name} --purpose ...")
+    return folder
+
+
+def manifest_path(folder: Path) -> Path:
+    return folder / "targets" / "MANIFEST.json"
+
+
+def read_manifest(folder: Path) -> list[dict]:
+    path = manifest_path(folder)
+    if not path.is_file():
+        return []
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("targets"), list):
+        raise ConfigError(f"{path}: must be an object with a targets list")
+    return data["targets"]
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def ensure_ignored(folder: Path) -> None:
+    path = folder / ".gitignore"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    missing = [line for line in IGNORE if line not in lines]
+    if missing:
+        text = "\n".join(lines + ["", "# Reverse-engineering targets stay out of Git; the manifest is kept"] + missing)
+        path.write_text(text.lstrip("\n") + "\n", encoding="utf-8")
+
+
+def owner(folder: Path) -> tuple[int, int]:
+    try:
+        entry = pwd.getpwnam(ws.settings()["user"])
+        return entry.pw_uid, entry.pw_gid
+    except KeyError:
+        stat = folder.stat()
+        return stat.st_uid, stat.st_gid
+
+
+def add(opts) -> int:
+    folder = project(opts.project)
+    source = Path(opts.file).expanduser().resolve()
+    if not source.is_file():
+        raise ConfigError(f"{opts.file} is not a file")
+    for private in (paths.secrets_root(), paths.machine_root()):
+        if source == private or private.resolve() in source.parents:
+            raise ConfigError(f"{source} is inside {private}; targets never come from there")
+    name = opts.name or source.name
+    if not SAFE_NAME.match(name) or name == "MANIFEST.json":
+        raise ConfigError(f"'{name}' is not a plain file name; pass --name")
+    digest = sha256(source)
+    targets = read_manifest(folder)
+    destination = folder / "targets" / name
+    for entry in targets:
+        if entry["name"] == name:
+            if entry["sha256"] == digest and destination.is_file():
+                print(f"{name} is already in {opts.project} (sha256 {digest[:12]})")
+                return 0
+            raise ConfigError(f"{opts.project} already has a different {name}; pass --name")
+    if destination.exists():
+        raise ConfigError(f"{destination} exists but is not in the manifest; move it aside first")
+    uid, gid = owner(folder)
+    destination.parent.mkdir(exist_ok=True)
+    os.chown(destination.parent, uid, gid)
+    shutil.copy2(source, destination)
+    os.chown(destination, uid, gid)
+    destination.chmod(0o644)
+    targets.append({"name": name, "sha256": digest, "size": destination.stat().st_size, "source": str(source),
+                    "why": opts.why, "added": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    "added_by": todos.current_agent()})
+    manifest_path(folder).write_text(json.dumps({"targets": targets}, indent=2) + "\n", encoding="utf-8")
+    os.chown(manifest_path(folder), uid, gid)
+    ensure_ignored(folder)
+    events.record_anywhere("manual", todos.current_agent(), f"re target added: {opts.project}/{name}")
+    print(f"Added {destination} (sha256 {digest[:12]}, {destination.stat().st_size} bytes). "
+          "Commit targets/MANIFEST.json and .gitignore; the file itself stays out of Git.")
+    return 0
+
+
+def listing(opts) -> int:
+    folders = [project(opts.project)] if opts.project else [f for f in ws.folders() if manifest_path(f).is_file()]
+    rows = [{"project": f.name, **entry} for f in folders for entry in read_manifest(f)]
+    if opts.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    if not rows:
+        print("No targets yet: steward re add <project> <file> --why \"...\"")
+    for row in rows:
+        present = (paths.workspaces_root() / row["project"] / "targets" / row["name"]).is_file()
+        print(f"  {row['project']}/{row['name']:<32} {row['sha256'][:12]} {row['size']:>12} "
+              f"{'' if present else 'MISSING '}{row['why']}")
+    return 0
+
+
+def doctor(opts) -> int:
+    steward = str(paths.framework_root() / "bin" / "steward")
+    failed = False
+    for provider in opts.provider or ["ghidra", "jadx"]:
+        print(f"== rea doctor --provider {provider}", flush=True)
+        result = subprocess.run([steward, "toolbox", "exec", "rea", "doctor", "--provider", provider, "--json"],
+                                stdin=subprocess.DEVNULL)
+        failed = failed or result.returncode != 0
+    return EXIT_FAILED if failed else 0
+
+
+def main(args: list[str]) -> int:
+    parser = Parser(prog="steward re", add_help=False)
+    actions = parser.add_subparsers(dest="action", required=True, parser_class=Parser)
+    add_parser = actions.add_parser("add", add_help=False)
+    add_parser.add_argument("project")
+    add_parser.add_argument("file")
+    add_parser.add_argument("--why", required=True)
+    add_parser.add_argument("--name")
+    list_parser = actions.add_parser("list", add_help=False)
+    list_parser.add_argument("project", nargs="?")
+    list_parser.add_argument("--json", action="store_true")
+    actions.add_parser("doctor", add_help=False).add_argument("provider", nargs="*")
+    opts = parser.parse_args(args)
+    try:
+        if opts.action == "add":
+            if not opts.why.strip():
+                raise ConfigError("--why must say what the target is and why it may be studied")
+            return add(opts)
+        if opts.action == "list":
+            return listing(opts)
+        return doctor(opts)
+    except (ConfigError, OSError, json.JSONDecodeError) as error:
+        print(f"steward re: {error}", file=sys.stderr)
+        return EXIT_REFUSED
+
+
+sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,7 @@
+{
+  "_note": "One shared toolbox image for the tools agents use all the time, run in throwaway containers (D106).",
+  "name": "toolbox",
+  "summary": "One shared image of everyday agent tools, run in containers that are removed after each use",
+  "requires": ["workspaces"],
+  "settings": ["toolbox", "workspaces"]
+}
