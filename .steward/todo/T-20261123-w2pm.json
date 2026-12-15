@@ -2,15 +2,19 @@
   "id": "T-20261123-w2pm",
   "title": "Run agents as a non-root user with sudo only for approved commands (least privilege)",
   "scope": "project:steward",
-  "status": "open",
+  "status": "dropped",
   "added": "2026-11-23",
   "added_by": "claude-code",
   "remind": null,
-  "closed": null,
+  "closed": "2026-12-15",
   "notes": [
     {
       "date": "2026-11-23",
       "text": "Saved for later in the secrets review (D52)"
+    },
+    {
+      "date": "2026-12-15",
+      "text": "Operator decided 2026-12-15: agents keep root on this machine; it is a dedicated agent environment and root access is required. Do not propose again."
     }
   ]
 }

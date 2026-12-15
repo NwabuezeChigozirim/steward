@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import subprocess
 import tarfile
 import time
@@ -24,8 +25,13 @@ class Case(unittest.TestCase):
         self.machine.config("workspaces", json.dumps({"user": self.user, "stale_days": 3,
                                                       "ignore": [{"name": "tools", "why": "downloads"}]}))
         self.root = self.machine.workspaces
-        self.saved = {k: os.environ.get(k) for k in ("STEWARD_ETC", "STEWARD_WORKSPACES")}
-        os.environ.update(STEWARD_ETC=str(self.machine.etc), STEWARD_WORKSPACES=str(self.root))
+        # An empty system Git configuration: on a machine run by Steward, the real one rejects the test identity.
+        self.gitconfig = self.machine.home / "gitconfig-system"
+        self.gitconfig.touch()
+        isolated = {"STEWARD_ETC": str(self.machine.etc), "STEWARD_WORKSPACES": str(self.root),
+                    "GIT_CONFIG_SYSTEM": str(self.gitconfig), "GIT_CONFIG_GLOBAL": "/dev/null"}
+        self.saved = {k: os.environ.get(k) for k in isolated}
+        os.environ.update(isolated)
 
     def tearDown(self):
         for key, value in self.saved.items():
@@ -121,6 +127,70 @@ class RegistryTest(Case):
                               input=json.dumps({"cwd": str(folder / "src")}), capture_output=True, text=True,
                               env=dict(os.environ, STEWARD_STATE=str(self.machine.state)), timeout=30)
         self.assertIn("this project (shop) has uncommitted work", hook.stdout)
+
+
+class GitAccessTest(Case):
+    """Git works in every workspace whoever owns it (D108). GIT_TEST_ASSUME_DIFFERENT_OWNER is Git's own switch for
+    treating each repository as another account's."""
+
+    def setUp(self):
+        super().setUp()
+        self.other = {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}
+
+    def script(self, *parts):
+        return subprocess.run([str(ROOT.joinpath("catalog", "workspaces", *parts[:1])), *parts[1:]], capture_output=True,
+                              text=True, env={**os.environ, **self.other}, timeout=60)
+
+    def exceptions(self):
+        return subprocess.run(["git", "config", "--system", "--get-all", "safe.directory"], capture_output=True,
+                              text=True, env={**os.environ, **self.other}).stdout.split()
+
+    @unittest.skipUnless(shutil.which("setfacl"), "needs the acl tools")
+    def test_install_lets_git_work_everywhere(self):
+        repos = [self.root / "shop", self.root / "shop" / "backend", self.root / ".worktree"]
+        for repo in repos[:2]:
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        self.git(repos[0], "commit", "-q", "--allow-empty", "-m", "start")
+        self.git(repos[0], "worktree", "add", "-q", "--detach", str(repos[2]))
+        for repo in repos:
+            self.assertIn("dubious ownership", self.git(repo, "status", env=self.other).stderr)
+        before = self.machine.run("doctor", "workspace-git", extra_env=self.other)
+        self.assertEqual(before.returncode, 1, before.stdout + before.stderr)
+        for repo in repos:
+            self.assertIn(f"{repo}: Git refuses", before.stdout)
+
+        self.assertIn("Would add system git config safe.directory", self.script("install", "--dry-run").stdout)
+        self.assertEqual(self.exceptions(), [])
+        subprocess.run(["git", "config", "--system", "--add", "safe.directory", "/srv/kept"], check=True,
+                       env={**os.environ, **self.other})
+        for _ in range(2):
+            result = self.script("install")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.exceptions(), ["/srv/kept", f"{self.root}/*"])
+        for repo in repos:
+            self.assertEqual(self.git(repo, "status", env=self.other).returncode, 0)
+        after = self.machine.run("doctor", "workspace-git", extra_env=self.other)
+        self.assertEqual(after.returncode, 0, after.stdout + after.stderr)
+
+        outside = self.machine.home / "outside"
+        subprocess.run(["git", "init", "-q", str(outside)], check=True)
+        self.assertIn("dubious ownership", self.git(outside, "status", env=self.other).stderr)
+
+        self.assertEqual(self.script("uninstall").returncode, 0)
+        self.assertEqual(self.exceptions(), ["/srv/kept"])
+
+    @unittest.skipUnless(os.geteuid() == 0 and shutil.which("setfacl") and shutil.which("runuser"), "needs root and acl")
+    def test_only_files_the_account_cannot_edit_count(self):
+        self.machine.home.parent.chmod(0o755)
+        folder = self.root / "shop"
+        (folder / ".git" / "objects").mkdir(parents=True)
+        for name in ("editable", "blocked", ".git/objects/object"):
+            (folder / name).write_text("x")
+            (folder / name).chmod(0o644)
+        (folder / ".git" / "objects" / "object").chmod(0o444)
+        subprocess.run(["setfacl", "-m", "u:nobody:rwx", str(folder), str(folder / ".git"),
+                        str(folder / ".git" / "objects"), str(folder / "editable")], check=True)
+        self.assertEqual(ws.not_editable(folder, "nobody"), [folder / "blocked"])
 
 
 class TidyTest(Case):
