@@ -10,8 +10,9 @@
 #        steward platform update coolify --to VERSION --operator-approved "<what they said>" [--dry-run]
 #
 # Versions are pinned in config/platform.json (D70). update backs up Coolify's
-# database, runs Coolify's own upgrade script for that exact version, checks
-# the API reports it, and records the new pin. Traefik is updated through its
+# database, makes sure its own ports stay on loopback, runs Coolify's own
+# upgrade script for that exact version, checks the API reports it, and records
+# the new pin. Traefik is updated through its
 # Compose definition and the Authelia gate by changing its pin and running its
 # install again; status shows any drift.
 # ready repeats the install's operator steps and exits 3 while any remain.
@@ -68,6 +69,7 @@ def main(args: list[str]) -> int:
                 subprocess.run(["docker", "exec", config["coolify_db"], "pg_dump", "-U", "coolify", "-Fc", "coolify"],
                                stdout=handle, check=True, timeout=600)
             target.chmod(0o600)
+            coolify.keep_ports_private()  # before the upgrade, which rewrites every other Coolify file
             subprocess.run(["bash", "/data/coolify/source/upgrade.sh", version], check=True, timeout=1800)
             api, deadline, reported = pf.Coolify(config), time.time() + 600, None
             while time.time() < deadline:

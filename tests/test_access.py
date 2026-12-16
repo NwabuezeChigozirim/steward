@@ -139,6 +139,17 @@ class SafeApplyTest(EnvCase):
         self.assertFalse(marker.exists())
         self.assertFalse(target.exists())
 
+    def test_a_check_that_breaks_restores_at_once(self):
+        target = self.machine.home / "conf"
+        target.write_text("old\n")
+
+        def verify():
+            raise TimeoutError("no answer")
+        outcome, calls = self.run_plan(self.plan(target, verify=verify))
+        self.assertFalse(outcome.ok)
+        self.assertIn("no answer", outcome.steps[-1])
+        self.assertEqual((target.read_text(), calls[-1]), ("old\n", ("disarm",)))
+
     def test_describe(self):
         target = self.machine.home / "conf"
         lines = safeapply.describe(self.plan(target))

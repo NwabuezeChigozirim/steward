@@ -6,6 +6,7 @@
 # config/access.json its sshd jail must be running; the login-source timer must
 # be active. Needs root.
 import os
+import shutil
 import subprocess
 import sys
 
@@ -21,7 +22,7 @@ except ConfigError as error:
     finding("config/access.json", str(error), "Fix the file")
     sys.exit(1)
 failed = False
-status = subprocess.run(["ufw", "status"], capture_output=True, text=True).stdout
+status = subprocess.run(["ufw", "status"], capture_output=True, text=True).stdout if shutil.which("ufw") else ""
 if "Status: active" not in status:
     failed = True
     finding("ufw", "the firewall is not active", 'Ask the operator; enabling it is a firewall change')
@@ -30,8 +31,8 @@ elif not access.ufw_ssh_limited(status):
     finding("ufw", "SSH is allowed without a rate limit",
             'Ask the operator, then: steward firewall limit 22/tcp --reason "SSH brute force" --operator-approved "..."')
 if config["fail2ban"]:
-    jail = subprocess.run(["fail2ban-client", "status", "sshd"], capture_output=True, text=True)
-    if jail.returncode != 0:
+    if not shutil.which("fail2ban-client") or subprocess.run(["fail2ban-client", "status", "sshd"],
+                                                             capture_output=True).returncode != 0:
         failed = True
         finding("fail2ban", "the sshd jail is not running", "Run: steward capability enable access (installs it)")
 timer = subprocess.run(["systemctl", "is-active", "steward-login-watch.timer"], capture_output=True, text=True)

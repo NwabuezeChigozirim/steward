@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+# @check    health-reboot
+# @summary  Everything that runs now comes back by itself after a reboot
+#
+# Docker starts at boot, and every running container has a restart policy.
+# Containers that Docker removes when they end (toolbox commands, builds) are
+# not counted: they are meant to be gone.
+import sys
+
+from steward import health, live
+from steward.checks import finding, skip
+
+try:
+    found = health.lost_at_reboot()
+except live.Unavailable as error:
+    skip(str(error))
+for subject, problem, fix in found:
+    finding(subject, problem, fix)
+sys.exit(1 if found else 0)

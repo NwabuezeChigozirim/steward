@@ -16,8 +16,11 @@ Setup:
      --sha256 0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7
    ```
 
-2. `steward backup init`, then `steward backup operator-key --recipient <operator's SSH public key>`.
-3. Add jobs until `steward backup stores` is clean; `steward backup run --dry-run`, then enable the capability.
+2. `steward capability enable backups`. It prepares the encrypted repository and the nightly timer.
+3. `steward backup operator-key --recipient <operator's SSH public key>`.
+4. Add jobs until `steward backup stores` is clean, then `steward backup run`.
+
+`steward bootstrap` does all of this when backups are chosen.
 
 Off-site: set `repository` to an `sftp:` or `s3:` target and put its credentials, as KEY=value lines, in a
 file in the secrets home named by `target_env`. A paid target needs the operator's approval.

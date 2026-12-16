@@ -1,20 +1,32 @@
 # Steward
 
-Steward turns a Linux server into a machine that AI agents (Claude Code, Codex, Cursor) run on the operator's behalf. The operator gives instructions; the agents do the work inside an environment that enforces the rules, offers tested commands for repeatable work, and turns repeated mistakes into new rules.
+Steward turns a Linux server into a machine that AI agents (Claude Code, Codex, Grok, Cursor) run on the operator's behalf. The operator gives instructions; the agents do the work inside an environment that enforces the rules, offers tested commands for repeatable work, and turns repeated mistakes into new rules.
 
 The core is the CLI, the policy, the hook engine, to-dos, operator decisions, the mistake loop, commit-authorship, and the secrets index. Everything else is a capability in `catalog/`. A machine enables one by name. See `docs/design.md`.
+
+## Set up a server
+
+On a new Ubuntu 24.04 or Debian 12 server, or later, as root:
+
+```sh
+apt-get update && apt-get install -y git
+git clone <this repository's address> /opt/steward
+/opt/steward/install.sh
+```
+
+It asks what you want, sets all of it up, and stops only for what you must do yourself, such as signing in. See [docs/bootstrap.md](docs/bootstrap.md).
 
 ## Documents
 
 | File | Contents |
 |---|---|
 | [docs/overview.md](docs/overview.md) | What Steward is, how it fits together, and its 14 governing principles. Approved. |
-| [docs/decisions.md](docs/decisions.md) | The approved decisions D1–D102. |
+| [docs/decisions.md](docs/decisions.md) | The approved decisions, from D1. |
 | [docs/design.md](docs/design.md) | The design: core, capabilities, harnesses, install. Approved. |
 | [docs/agent-hooks.md](docs/agent-hooks.md) | What Claude Code, Codex and Cursor do with hooks. |
 | [docs/agent-plugins.md](docs/agent-plugins.md) | What the three harnesses load as a plugin, skill, command, and MCP server. |
 | [docs/command-standard.md](docs/command-standard.md) | How to write a `steward` command or doctor check: header, rules, exit codes, check protocol. |
-| [docs/bootstrap.md](docs/bootstrap.md) | How `steward bootstrap` installs Steward, the three harnesses, and the core. |
+| [docs/bootstrap.md](docs/bootstrap.md) | How `steward bootstrap` sets up a server, and how to rebuild one. |
 
 ## Try it
 
@@ -31,7 +43,7 @@ bin/steward capability --help
 STEWARD_ETC=/tmp/example-etc bin/steward new command show-ports --summary "List listening ports" --writes no --risk low --dry-run
 ```
 
-`STEWARD_ETC` points at the machine repository (default `/etc/steward`). Steward is not installed on any machine yet.
+`STEWARD_ETC` points at the machine repository (default `/etc/steward`).
 
 ## Tests
 
