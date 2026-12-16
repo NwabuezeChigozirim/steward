@@ -1,0 +1,8 @@
+{
+  "name": "steward",
+  "purpose": "Steward framework source: CLI, policy, hooks and capability catalog. Development copy; the live install is /opt/steward",
+  "status": "active",
+  "owner": "operator",
+  "remote_required": true,
+  "remote_why": null
+}

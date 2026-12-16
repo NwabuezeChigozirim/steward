@@ -20,7 +20,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from steward import paths
+from steward import gitpolicy, paths
 from steward.config import ConfigError, read_object, read_optional
 
 SLUG = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -90,6 +90,39 @@ def folders() -> list[Path]:
 def git(folder: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-c", "safe.directory=*", "-C", str(folder), *args], capture_output=True,
                           text=True, timeout=60)
+
+
+def git_exception() -> str:
+    """The safe.directory value that lets every account's Git work in all workspaces (D108)."""
+    return f"{paths.workspaces_root()}/*"
+
+
+def git_exception_set() -> bool:
+    return git_exception() in gitpolicy.system_get("safe.directory", all_values=True)
+
+
+def repositories(root: Path, depth: int = 3) -> list[Path]:
+    """Every Git repository or worktree under root, nested ones included, down to depth folders below it."""
+    found = []
+    for directory, subdirectories, files in os.walk(root):
+        path = Path(directory)
+        if ".git" in subdirectories or ".git" in files:
+            found.append(path)
+        level = len(path.relative_to(root).parts)
+        subdirectories[:] = [] if level >= depth else sorted(
+            d for d in subdirectories if d != ".git" and d not in DEFAULT_CACHES)
+    return found
+
+
+def refused_repositories(root: Path) -> list[Path]:
+    """Repositories where plain Git, with no override, stops because another account owns them."""
+    refused = []
+    for repo in repositories(root):
+        result = subprocess.run(["git", "-C", str(repo), "rev-parse", "--git-dir"], capture_output=True, text=True,
+                                timeout=60, env={**os.environ, "LC_ALL": "C"})
+        if result.returncode != 0 and "dubious ownership" in result.stderr:
+            refused.append(repo)
+    return refused
 
 
 def git_state(folder: Path, now: float | None = None) -> dict:
@@ -168,6 +201,16 @@ def owned_by_others(folder: Path, user: str, limit: int = 5000) -> list[Path]:
             if len(found) >= limit:
                 return found
     return found
+
+
+def not_editable(folder: Path, user: str) -> list[Path]:
+    """Files and folders of another account that user cannot write, ACLs included. Git objects are read-only by
+    design, so only their folders count."""
+    prefix = ["runuser", "-u", user, "--"] if pwd.getpwuid(os.geteuid()).pw_name != user else []
+    result = subprocess.run([*prefix, "find", str(folder), "-name", "node_modules", "-prune", "-o", "!", "-user", user,
+                             "!", "-type", "l", "!", "-writable", "!", "(", "-type", "f", "-path",
+                             "*/.git/objects/*", ")", "-print0"], capture_output=True, timeout=300, cwd="/")
+    return [Path(os.fsdecode(p)) for p in result.stdout.split(b"\0") if p]
 
 
 def caches(folder: Path, names: list[str]) -> list[Path]:

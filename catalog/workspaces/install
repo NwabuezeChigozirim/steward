@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Install workspaces: the workspace account when missing (a system account with no login shell), the acl package
-when missing, and a default ACL on the workspace root so files created by root stay editable by the workspace
-account. Usage: install [--dry-run]"""
+when missing, a default ACL on the workspace root so files created by root stay editable by the workspace
+account, and a system Git exception so Git works in every workspace whoever owns it (D108). Usage: install [--dry-run]"""
 import os
 import pwd
 import shutil
@@ -37,6 +37,8 @@ if "--dry-run" in sys.argv[1:]:
     if not shutil.which("setfacl"):
         print("Would install the acl package from the system's signed apt repository")
     print(f"Would set the default ACL {spec} on {root} and every folder below it")
+    if not ws.git_exception_set():
+        print(f"Would add system git config safe.directory = {ws.git_exception()}")
     sys.exit(0)
 if not root.is_dir():
     print(f"workspaces: {root} does not exist", file=sys.stderr)
@@ -52,4 +54,9 @@ acl = subprocess.run(["getfacl", "-p", str(root)], capture_output=True, text=Tru
 if f"default:user:{user}:rwx" not in acl:
     print("workspaces: the default ACL did not take", file=sys.stderr)
     sys.exit(1)
-print(f"Installed workspaces: default ACL for {user} on {root}. Existing files: steward project fix-ownership <name>.")
+if not ws.git_exception_set():
+    subprocess.run(["git", "config", "--system", "--add", "safe.directory", ws.git_exception()], check=True)
+    if not ws.git_exception_set():
+        print("workspaces: the system Git exception did not take", file=sys.stderr)
+        sys.exit(1)
+print(f"Installed workspaces: default ACL for {user} and a Git exception on {root}. Existing files: steward project fix-ownership <name>.")

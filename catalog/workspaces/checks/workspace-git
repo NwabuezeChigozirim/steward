@@ -1,0 +1,25 @@
+#!/usr/bin/env python3
+# @check    workspace-git
+# @summary  Git works in every workspace repository, whoever owns it
+#
+# The system Git configuration lists the workspace root under safe.directory,
+# and plain Git opens every repository below it, nested ones and worktrees
+# included. Without it Git stops with "detected dubious ownership".
+import sys
+
+from steward import paths
+from steward import workspaces as ws
+from steward.checks import finding, skip
+
+FIX = "Run: steward capability enable workspaces"
+root = paths.workspaces_root()
+if not root.is_dir():
+    skip(f"{root} does not exist")
+failed = False
+if not ws.git_exception_set():
+    failed = True
+    finding("system git config safe.directory", f"does not list {ws.git_exception()}", FIX)
+for repo in ws.refused_repositories(root):
+    failed = True
+    finding(str(repo), "Git refuses to work here: another account owns it", FIX)
+sys.exit(1 if failed else 0)

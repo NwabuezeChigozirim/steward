@@ -1,4 +1,19 @@
 #!/usr/bin/env python3
-"""Uninstall workspaces. Leaves projects, files and ACLs as they are. Usage: uninstall [--dry-run]"""
+"""Uninstall workspaces. Removes the system Git exception for the workspace root; leaves projects, files and ACLs as
+they are. Usage: uninstall [--dry-run]"""
+import subprocess
 import sys
-print(("Would leave" if "--dry-run" in sys.argv[1:] else "Left") + " every project, file and ACL as it is.")
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "lib"))
+from steward import workspaces as ws  # noqa: E402
+
+dry_run = "--dry-run" in sys.argv[1:]
+if ws.git_exception_set():
+    if dry_run:
+        print(f"Would remove system git config safe.directory = {ws.git_exception()}")
+    else:
+        subprocess.run(["git", "config", "--system", "--fixed-value", "--unset-all", "safe.directory",
+                        ws.git_exception()], check=True)
+        print(f"Removed system git config safe.directory = {ws.git_exception()}")
+print(("Would leave" if dry_run else "Left") + " every project, file and ACL as it is.")
