@@ -18,8 +18,14 @@ PATTERNS = [
 ]
 
 
-def redact(text: str, limit: int = 300) -> str:
+def scrub(text: str) -> str:
+    """The text with secrets and personal data replaced, line breaks and length kept."""
     for pattern, replacement in PATTERNS:
         text = pattern.sub(replacement, text)
+    return text
+
+
+def redact(text: str, limit: int = 300) -> str:
+    text = scrub(text)
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1] + "…"

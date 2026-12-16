@@ -94,7 +94,7 @@ A guard blocks an agent's action before it runs. It is one Python file in `core/
 ```python
 NAME = "public-port"                      # equals the file name without .py
 SUMMARY = "Containers publish no port on public addresses unless it is declared public"
-KINDS = {"shell"}                         # tool kinds it looks at: shell, edit, question, mcp, other
+KINDS = {"shell"}                         # tool kinds it looks at: shell, edit, read, question, mcp, other
 OVERRIDABLE = True                        # optional; see below
 
 def check(event):                         # a steward.hookio.HookEvent

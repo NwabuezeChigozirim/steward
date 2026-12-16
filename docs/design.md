@@ -103,6 +103,8 @@ Core guards:
 | `self-merge` | An agent merging a mistake-loop pull request (D30) |
 | `todo-files` | Direct edits of to-do files (D37) |
 | `decision-format` | A malformed question to the operator (D40, D42) |
+| `recount` | Changes while a recount waits for the operator's go-ahead (D110) |
+| `steward-files` | Changes to the installed framework, the hook settings and Steward's records (D113) |
 
 `public-port` reads the machine's port declaration and fails closed when that file is missing or invalid. The exposure capability extends the same file with hosts, classes, and routes. The guard stays in the core so principle 11 holds on a machine that has not enabled exposure.
 
@@ -122,6 +124,7 @@ A check follows the protocol in `command-standard.md`. `doctor` runs three sets:
 | `secrets-index` | The index matches the secrets home. Moves in with the secrets capability |
 | `todos-valid` | Every to-do file |
 | `decisions-valid` | Every kept decision |
+| `mistake-review` | The nightly review is installed, succeeds and is not late (D112) |
 | `agent-wiring` | The enforcement layer for each enabled harness is present |
 | `commit-authorship` | Git identity and the installed hooks match the machine repository. Moves in with commit-authorship |
 

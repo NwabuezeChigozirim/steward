@@ -160,8 +160,9 @@ class OtherEventsTest(HookCase):
     def test_corrections_logged(self):
         self.hook("codex", "prompt", {"prompt": "No, I told you not to restart the proxy"})
         self.hook("codex", "prompt", {"prompt": "Please add a README"})
-        kinds = [e["kind"] for e in self.events()]
-        self.assertEqual(kinds, ["correction"])
+        self.hook("claude-code", "prompt", {"prompt": "I don't like this big fix, root access is a must"})
+        self.hook("claude-code", "prompt", {"prompt": "<task-notification>why did you stop</task-notification>"})
+        self.assertEqual([e["kind"] for e in self.events()], ["correction", "correction"])
 
     def test_failures_logged(self):
         self.hook("claude-code", "tool-failed", {"tool_name": "Bash", "tool_input": {"command": "make"},
@@ -225,7 +226,8 @@ class GuardUnitTest(unittest.TestCase):
     def test_all_core_guards_valid(self):
         self.assertEqual({n: g.problems for n, g in self.loaded.items() if g.problems}, {})
         self.assertEqual(set(self.loaded), {"attribution", "decision-format", "destructive", "git-bypass",
-                                            "public-port", "secret-output", "self-merge", "todo-files"})
+                                            "public-port", "recount", "secret-output", "self-merge", "steward-files",
+                                            "todo-files"})
 
     def test_secret_output(self):
         for blocked in ("docker inspect web", "sudo docker inspect web", "printenv", "env", "cat /root/.codex/auth.json",
