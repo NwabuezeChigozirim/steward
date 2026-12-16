@@ -37,13 +37,19 @@ Each agent ran one short non-interactive session in a throwaway folder, with hoo
 - Codex loading hooks from `/etc/codex/requirements.toml` in a live run, since that means writing a system file; it happens during the migration.
 - Whether Cursor fires `preToolUse` for `AskQuestion`, and Codex for `request_user_input`.
 
+## Codex, seen again on 2026-12-15 (0.177.3)
+
+A live `codex exec` run loaded the hooks from `/etc/codex/requirements.toml` and blocked `cat .env` with the guard's message. Commands run inside Codex's `exec` tool (`tools.exec_command`) reach the hook as `Bash`. Questions also come through `request_user_input_async`, with a `title` and optional plain-text options; whether its hook fires was not tested.
+
 ## Grok Build (added 2026-12-12, grok 1.0.100)
 
 Documented in the CLI's own user guide (`~/.grok/docs/user-guide/10-hooks.md`, `12-project-rules.md`, `09-plugins.md`, `26-config-reference.md`) and checked with `grok inspect` against a scratch `GROK_HOME`; not yet seen in a live session.
 
 - **Machine-wide place.** `/etc/grok/requirements.toml`, root-owned. Its `[[hooks.<Event>]]` are enforced: a user cannot disable them and they run before folder trust. The same file sets `[paths] extra_rule_dirs` (the policy, loaded in every folder, trusted or not) and `[plugins] paths` (the steward plugin, enabled). Grok refuses to start when this file does not parse, so the adapter parses it before install.
-- **Input.** camelCase keys plus Claude's snake_case aliases (`session_id`, `tool_name`, `tool_input`, `tool_response`), so `hookio.parse` reads it unchanged. Tool names: `run_terminal_command` (shell, `command`), `search_replace`, `hashline_edit`, `write` (edits), `ask_user_question`; MCP tools are `server__tool`.
+- **Input.** camelCase keys plus Claude's snake_case aliases (`session_id`, `tool_name`, `tool_input`, `tool_response`), so `hookio.parse` reads it unchanged. Tool names: `run_terminal_command` and `monitor` (shell, `command`), `read_file` and `grep` (reads), `search_replace`, `hashline_edit`, `write` (edits), `ask_user_question`; MCP tools are `server__tool`.
 - **Block a tool call.** Exit 2, first stderr line is the reason (as Claude Code).
-- **Session start.** Only a top-level `systemMessage` is read; there is no context or environment injection.
+- **Session start.** Only a top-level `systemMessage` is read; there is no context or environment injection. The guide describes `systemMessage` as a message that is shown, so the to-do line may reach the operator and not the model (not verified).
+- **Failures.** A command that exits non-zero arrives in `PostToolUse` with `toolResult.exit_code`; `PostToolUseFailure` is only for calls that never ran.
+- **Broken hook.** Grok lets the call run unless the handler sets `failClosed`. Steward keeps the default (D109).
 - **Compatibility scans.** Grok also reads `~/.claude/settings.json` and `~/.cursor/hooks.json`. Steward writes Claude's and Cursor's hooks under `/etc`, which Grok does not read, so Steward hooks do not run twice.
 - **MCP.** The plugin's `.mcp.json` uses `headersHelper` with `steward mcp-headers`, as Codex does, so no token or bearer variable is needed in Grok's environment.

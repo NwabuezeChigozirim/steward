@@ -5,7 +5,7 @@ capabilities/<name>/guards/, or its rules/guards/. It defines:
 
     NAME = "<file name without .py>"
     SUMMARY = "<one line, capital first, no full stop>"
-    KINDS = {"shell", "edit", "question", "mcp", "other"}   # tool kinds it looks at
+    KINDS = {"shell", "edit", "read", "question", "mcp", "other"}   # tool kinds it looks at
     def check(event) -> str | None:                          # a denial message that names the right way, or None
 
 Guards guide agents and catch mistakes; they are not a security boundary.
@@ -19,7 +19,7 @@ from steward import paths
 from steward.commands import name_problems, summary_problems
 from steward.hookio import HookEvent
 
-TOOL_KINDS = {"shell", "edit", "question", "mcp", "other"}
+TOOL_KINDS = {"shell", "edit", "read", "question", "mcp", "other"}
 
 
 @dataclass

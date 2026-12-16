@@ -153,9 +153,12 @@ def before_tool(agent: str, event, dry_run: bool) -> int:
 def after_tool(agent: str, event, dry_run: bool) -> int:
     if event.kind == "question" and not dry_run:
         decisions.record_answer(agent, event.session, event.tool_input, event.tool_output)
-    if agent == "cursor" and event.kind == "shell" and isinstance(event.tool_output, str):
+    # Cursor and Grok report a command that failed here; only a call that never ran reaches tool-failed.
+    if agent in ("cursor", "grok") and event.kind == "shell":
+        result = event.tool_output
         try:
-            code = json.loads(event.tool_output).get("exitCode")
+            result = json.loads(result) if isinstance(result, str) else result
+            code = result.get("exitCode", result.get("exit_code"))
         except (ValueError, AttributeError):
             code = None
         if code not in (None, 0) and not dry_run:

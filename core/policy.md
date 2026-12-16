@@ -33,6 +33,8 @@ then the project's AGENTS.md or CLAUDE.md, then your judgment. Lower levels may 
 - Ask only when the decision is the operator's: high or critical risk, hard to undo, money, credentials, scope,
   taste, or anything they said they want to decide. Otherwise choose the sensible default and say what you chose.
 - Give real options, the recommended one first with its reason, each with pros, cons and how easy it is to undo.
+  A guard checks the wording of every option: end its description with `PRO: ... CON: ... Undo: easy` (or `hard`).
+  Put `(Recommended)` in the first option's label.
   If the answer is unclear, ask again; never guess. Keep a decision (`steward decisions keep`) when a future agent
   would otherwise redo, reverse or re-ask it.
 
