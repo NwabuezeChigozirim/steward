@@ -364,6 +364,16 @@ class CapabilityTest(BootstrapCase):
                     capabilities.after_tools({})
             self.assertIn("restic=r", command.call_args.args)
 
+    def test_the_servers_own_ports_are_declared_also_on_a_later_run(self):
+        port = lambda proto, number, scope: mock.Mock(proto=proto, port=number, scope=scope)
+        here = [port("tcp", 22, "all"), port("udp", 68, "public"), port("udp", 546, "loopback"), port("tcp", 99, "all")]
+        with mock.patch.object(capabilities.live, "listeners", lambda: here):
+            self.assertFalse(capabilities.own_ports_declared())
+            capabilities.prepare_exposure({})
+            self.assertTrue(capabilities.own_ports_declared())
+        listed = json.loads(paths.config_file("exposure").read_text())["public"]
+        self.assertEqual([p["port"] for p in listed], [22, 68])
+
     def test_the_backup_key_is_never_given_to_coolify(self):
         folder = self.machine.home / ".ssh"
         folder.mkdir(exist_ok=True)

@@ -17,6 +17,8 @@ from steward.config import ConfigError
 RESTIC = {"version": "0.20.0", "x86_64": ("amd64", "0ccd9fa7885074a24603b051e01bf9bd8b5e45d6a1791e9d9887e9e9372107f7"),
           "aarch64": ("arm64", "1188daded239bccb5952a01d2ad33e77a0d3dc34f9d9fc1e7fdda618d44938ef")}
 SSH = {"proto": "tcp", "port": 22, "why": "SSH: the operator's way in to this server"}
+OWN_PORTS = [SSH, {"proto": "udp", "port": 68, "why": "DHCP: the server gets its own address from the provider"},
+             {"proto": "udp", "port": 546, "why": "DHCP for IPv6: the server gets its own address from the provider"}]
 
 
 def ready(name: str) -> bool:
@@ -66,9 +68,19 @@ def after_workspaces(_config: dict) -> None:
         os.chown(root, account.pw_uid, account.pw_gid)
 
 
+def own_ports() -> list[dict]:
+    """Ports the server itself needs and has open now: the way in, and how it gets its address."""
+    open_now = {(l.proto, l.port) for l in live.listeners() if l.scope != "loopback"}
+    return [p for p in OWN_PORTS if (p["proto"], p["port"]) in open_now]
+
+
+def own_ports_declared() -> bool:
+    declared = {(p.get("proto"), p.get("port")) for p in read_json(paths.config_file("exposure")).get("public", [])}
+    return all((p["proto"], p["port"]) in declared for p in own_ports())
+
+
 def prepare_exposure(_config: dict) -> None:
-    ssh = any(l.proto == "tcp" and l.port == 22 and l.scope != "loopback" for l in live.listeners())
-    declare_ports([SSH] if ssh else [])
+    declare_ports(own_ports())
 
 
 def agent_slices() -> list[str]:
@@ -278,7 +290,8 @@ def group(config: dict, which: str) -> list[str]:
 def step_done(which: str):
     def done(config: dict) -> bool:
         names = group(config, which)
-        return all(ready(n) for n in names) and ("resource-limits" not in names or limits_ready())
+        return all(ready(n) for n in names) and ("resource-limits" not in names or limits_ready()) \
+            and ("exposure" not in names or own_ports_declared())
     return done
 
 
@@ -289,6 +302,8 @@ def step_run(which: str):
                 set_up(config, name)
             elif name == "resource-limits" and not limits_ready():
                 after_resources(config)
+            elif name == "exposure":
+                prepare_exposure(config)
     return go
 
 
