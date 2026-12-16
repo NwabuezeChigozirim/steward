@@ -8,15 +8,24 @@ import json
 import os
 import re
 import sys
+import time
 
-from steward import agents, decisions, events, guards, paths, review, secretsindex, todos
+from steward import agents, decisions, events, finish, guards, habits, paths, recount, review, secretsindex, sessions, todos
 from steward.hookio import AGENTS, EVENTS, context_output, parse
-from steward.shell import approved
+from steward.redact import scrub
+from steward.shell import approved, calls, join_cwd, written
 
 BLOCK = 2
 CORRECTION = re.compile(
     r"(?i)(^\s*(no|nope|stop|wrong|undo|revert)\b|^\s*(don'?t|do not)\b|\bthat'?s (not|wrong)\b|\bnot what i\b|"
-    r"\bi (told|said|asked) you\b|\bwhy (did|are) you\b|\byou (shouldn'?t|didn'?t|should not)\b)")
+    r"\bi (told|said|asked) you\b|\bwhy (did|are) you\b|\bwhy (didn'?t|aren'?t|haven'?t) you\b|"
+    r"\byou (shouldn'?t|didn'?t|should not|should(n'?t)? have|were supposed|keep|kept|forgot|missed|ignored|misunder\w+)\b|"
+    r"^\W*i (don'?t|do not|didn'?t) (like|want|ask|mean)\b|\bthat is wrong\b|\bi (already|never) (told|said|asked)\b|"
+    r"\b(happened|happening|done this|same (mistake|issue|problem|thing)) (again|multiple times|many times|before)\b)")
+CORRECTED = ("Steward: this message may be correcting something you did. If it is, put it right, and log what went wrong "
+             "and the right way with steward mistake \"<...>\". If it is not, ignore this note.")
+# Codex and Claude Code put a prompt hook's text in front of the model; Cursor and Grok drop it.
+READS_PROMPT_CONTEXT = ("claude-code", "codex")
 
 
 def todo_summary(cwd: str = "") -> str:
@@ -60,6 +69,15 @@ def todo_summary(cwd: str = "") -> str:
         waiting = []
     if waiting:
         parts.append(f"{len(waiting)} rule proposals wait for the operator: steward review digest")
+    try:
+        repeated = len(habits.due(habits.load()))
+        late = review.overdue()
+    except Exception:
+        repeated, late = 0, ""
+    if repeated:
+        parts.append(f"{repeated} things the operator keeps asking for could be built in, tell them: steward review digest")
+    if late:
+        parts.append(f"{late}: steward doctor mistake-review")
     if secretsindex.index_file().is_file():
         try:
             owed = len(secretsindex.owed(secretsindex.load()))
@@ -106,12 +124,21 @@ def todo_summary(cwd: str = "") -> str:
 def session_start(agent: str, event, dry_run: bool) -> int:
     if not dry_run:
         decisions.prune_answers()
+        sessions.prune()
+        habits.prune()
         env_file = os.environ.get("CLAUDE_ENV_FILE") if agent == "claude-code" else None
         if env_file:
             with open(env_file, "a", encoding="utf-8") as handle:
                 handle.write(f"export STEWARD_AGENT={agent}\n")
                 handle.writelines(agents.claude_bearer_exports())
     summary = todo_summary(event.cwd)
+    state = sessions.load(agent, event.session)
+    if agent in READS_PROMPT_CONTEXT and event.raw.get("source") in ("compact", "resume"):
+        if state["waiting"] and state["brief"]:
+            summary += f"\n\n{recount.WAITING}\n\n{state['brief']}"
+        elif state["agreed"]:
+            summary += f"\n\n{recount.AGREED}{state['agreed']}"
+        summary = summary.strip()
     if agent == "cursor":
         env = {"STEWARD_AGENT": agent}
         if not dry_run:
@@ -150,12 +177,44 @@ def before_tool(agent: str, event, dry_run: bool) -> int:
     return BLOCK
 
 
+def changed_paths(event) -> list[str]:
+    """Files in a project or the machine repository that this tool call wrote."""
+    if event.kind == "edit":
+        found = [join_cwd(event.cwd, p) for p in event.paths]
+    elif event.kind == "shell":
+        found = [join_cwd(call.cwd, p) for call in calls(event.command, event.cwd) if not call.container
+                 for p in written(call)]
+    else:
+        return []
+    roots = (f"{paths.workspaces_root()}/", f"{paths.machine_root()}/")
+    return [p for p in found if p.startswith(roots)]
+
+
+def approve(state: dict, text: str = "") -> None:
+    state.update(waiting=False, agreed=text or state["brief"], brief="")
+
+
 def after_tool(agent: str, event, dry_run: bool) -> int:
+    if not dry_run:
+        touched = changed_paths(event)
+        if touched:
+            with sessions.change(agent, event.session) as state:
+                state["touched"] = [*(p for p in state["touched"] if p not in touched), *dict.fromkeys(touched)]
+        if event.tool == "ExitPlanMode" and sessions.load(agent, event.session)["waiting"]:
+            with sessions.change(agent, event.session) as state:  # approving a plan is a go-ahead
+                approve(state, scrub(str(event.tool_input.get("plan") or ""))[:recount.BRIEF_LIMIT])
     if event.kind == "question" and not dry_run:
-        decisions.record_answer(agent, event.session, event.tool_input, event.tool_output)
-    if agent == "cursor" and event.kind == "shell" and isinstance(event.tool_output, str):
+        entry = decisions.record_answer(agent, event.session, event.tool_input, event.tool_output)
+        if any(recount.GO.search(q["answer"] or "") for q in entry["questions"]):
+            with sessions.change(agent, event.session) as state:
+                if state["waiting"] and state["brief"]:
+                    approve(state)
+    # Cursor and Grok report a command that failed here; only a call that never ran reaches tool-failed.
+    if agent in ("cursor", "grok") and event.kind == "shell":
+        result = event.tool_output
         try:
-            code = json.loads(event.tool_output).get("exitCode")
+            result = json.loads(result) if isinstance(result, str) else result
+            code = result.get("exitCode", result.get("exit_code"))
         except (ValueError, AttributeError):
             code = None
         if code not in (None, 0) and not dry_run:
@@ -173,14 +232,79 @@ def tool_failed(agent: str, event, dry_run: bool) -> int:
     return 0
 
 
+def recount_step(agent: str, session: str, text: str, dry_run: bool) -> str:
+    """Move the recount on with the operator's message; returns what to tell the agent."""
+    if recount.off():
+        return ""
+    limit = recount.words_needed()
+    with sessions.change(agent, "" if dry_run else session) as state:
+        step = recount.read(text, state["waiting"], limit)
+        if step == "start":
+            state.update(waiting=True, since=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), brief="")
+            return recount.START
+        if step == "approved":
+            approve(state)
+            return recount.APPROVED
+        if step == "skip":
+            state.update(waiting=False, brief="")
+        return recount.WAITING if step == "waiting" else ""
+
+
 def prompt(agent: str, event, dry_run: bool) -> int:
-    if event.prompt and CORRECTION.search(event.prompt[:400]) and not dry_run:
-        events.record("correction", agent, event.prompt, cwd=event.cwd, session=event.session)
+    text = recount.typed(event.prompt)
+    if not text or os.environ.get("STEWARD_REVIEW") or event.raw.get("agent_id"):
+        return 0
+    notes = []
+    correction = CORRECTION.search(text[:1500])
+    if correction:
+        notes.append(CORRECTED)
+        if not dry_run:
+            start = max(0, correction.start() - 80)
+            events.record("correction", agent, text[start:start + 1000], cwd=event.cwd, session=event.session)
+    if not dry_run:
+        habits.remember(agent, event.session, event.cwd, text)
+    notes.append(recount_step(agent, event.session, text, dry_run))
+    notes = [n for n in notes if n]
+    if notes and agent in READS_PROMPT_CONTEXT:
+        print(context_output(agent, "prompt", "\n\n".join(notes)))
     return 0
 
 
+def stop(agent: str, event, dry_run: bool) -> int:
+    """The agent wants to end its turn: keep its recount, or check that it finished its own changes."""
+    if recount.off() or dry_run:
+        return 0
+    message = event.raw.get("last_assistant_message")
+    message = message if isinstance(message, str) else ""
+    tasks = event.raw.get("background_tasks")
+    busy = any(not isinstance(t, dict) or t.get("status") in (None, "running", "pending")
+               for t in (tasks if isinstance(tasks, list) else []))
+    state = sessions.load(agent, event.session)
+    if state["waiting"]:
+        text = scrub(recount.brief(message))
+        with sessions.change(agent, event.session) as state:
+            if text:
+                state["brief"] = text
+            elif not state["brief"] and not busy:
+                state["waiting"] = False  # it only had a question to answer
+        return 0
+    if busy or event.raw.get("stop_hook_active") or not state["touched"]:
+        return 0
+    files, unpushed = finish.unfinished(state["touched"])
+    marks = files + [f"{repo} not pushed" for repo in unpushed]
+    new = bool(set(marks) - set(state["told"]))
+    with sessions.change(agent, event.session) as state:
+        state["told"] = marks
+        if not marks:
+            state["touched"] = []
+    if not new or finish.SAID.search(message):
+        return 0
+    print(finish.reminder(files, unpushed), file=sys.stderr)
+    return BLOCK
+
+
 HANDLERS = {"session-start": session_start, "prompt": prompt, "before-tool": before_tool,
-            "after-tool": after_tool, "tool-failed": tool_failed, "session-end": lambda a, e, d: 0}
+            "after-tool": after_tool, "tool-failed": tool_failed, "stop": stop, "session-end": lambda a, e, d: 0}
 
 
 def main(args: list[str]) -> int:

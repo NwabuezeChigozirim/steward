@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+# @command  path
+# @summary  Make every installed command work from every terminal and script
+# @writes   yes
+# @risk     low
+#
+# Usage: steward path status
+#        steward path fix [--dry-run]
+#
+# status starts a brand-new terminal and a plain script, and lists each
+# installed command they would not find; exit 1 when there is one. fix links
+# steward and every wired agent's command (claude, codex, cursor-agent, grok)
+# into /usr/local/bin, and writes one file in /etc/profile.d so that other
+# commands installed in the home folder are found in each new terminal. It
+# never replaces a real file, and an agent that updates itself keeps working.
+import sys
+
+from steward import EXIT_FAILED, EXIT_USAGE
+from steward import commandpath as cp
+from steward.config import ConfigError
+
+
+def main(args: list[str]) -> int:
+    dry_run = "--dry-run" in args
+    words = [a for a in args if a != "--dry-run"]
+    if words not in (["status"], ["fix"]):
+        print("steward path: usage: steward path status | fix [--dry-run]", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        if words == ["fix"] and dry_run:
+            for name, target in cp.wanted().items():
+                if target and cp.link_problem(name, target):
+                    print(f"Would link {cp.bin_dir() / name} -> {target}")
+            print(f"Would make sure {cp.profile_file()} is up to date")
+            return 0
+        if words == ["fix"]:
+            for step in cp.fix():
+                print(f"  {step}")
+        problems = cp.problems()
+    except (ConfigError, OSError) as error:
+        print(f"steward path: {error}", file=sys.stderr)
+        return EXIT_FAILED
+    for name, problem in problems:
+        print(f"  ! {name}: {problem}")
+    if not problems:
+        print("Every installed command works in a new terminal and in scripts.")
+    return EXIT_FAILED if problems else 0
+
+
+sys.exit(main(sys.argv[1:]))

@@ -17,11 +17,13 @@
 #   --dry-run   the same report; exit 1 only when validation fails
 #   --keep DIR  keep the rendered tree in DIR, which must not exist yet
 #   --install   write the enforcement layer to its live places and install each
-#               agent's plugin, backing up what was there, then check again
+#               agent's plugin, backing up what was there, then check again;
+#               also installs the timer of the nightly mistake review
 #
 # Installing changes every agent's machine-wide setup: only when the operator asks.
 import argparse
 import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -64,6 +66,13 @@ def install(opts) -> int:
     for line in done:
         print(f"  {line}")
     print(f"Backups of replaced files: {folder}" if folder.exists() else "Nothing was replaced.")
+    if installer.install_root() == Path("/"):  # an image or a test has no running systemd to enable a timer in
+        timer = subprocess.run([sys.executable, str(paths.framework_root() / "core" / "install" / "mistake-loop")],
+                               capture_output=True, text=True)
+        print(f"  {(timer.stdout or timer.stderr).strip().splitlines()[-1] if timer.stdout or timer.stderr else ''}")
+        if timer.returncode != 0:
+            print("steward apply: the nightly mistake review could not be installed", file=sys.stderr)
+            return EXIT_FAILED
     events.record_anywhere("manual", todos.current_agent(), f"steward apply --install: {len(changed)} files, "
                            f"{len(done)} plugins; approval: {opts.operator_approved}")
     return 0

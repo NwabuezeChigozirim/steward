@@ -5,6 +5,7 @@ Machine health, a scheduled doctor that briefs every session, verified reboots a
 | Part | What it does |
 |---|---|
 | `health-disk` | Root disk and inode use against thresholds, and a forecast of days until full from 30 days of samples. |
+| `health-reboot` | Docker that does not start at boot, and running containers with no restart policy. |
 | `health-services` | Failed systemd units (except those ignored with a reason) and unhealthy or restart-looping containers. |
 | `health-certificates` | Certificates of every public and private host within `cert_days` of expiry, meaning renewal is failing. |
 | `health-system` | Clock synchronised, journal under its cap, no waiting security updates, no reboot pending longer than `reboot_days`. |

@@ -16,6 +16,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -74,6 +75,8 @@ def load() -> dict:
 
 
 def containers() -> list[dict]:
+    if shutil.which("docker") is None:  # a machine without Docker has no containers to limit
+        return []
     ids = subprocess.run(["docker", "ps", "-q"], capture_output=True, text=True, timeout=30).stdout.split()
     if not ids:
         return []
@@ -246,6 +249,8 @@ def suggestions(samples: list[dict], records: list[dict], budgets: dict) -> list
 
 
 def docker_stats() -> dict[str, dict]:
+    if shutil.which("docker") is None:
+        return {}
     output = subprocess.run(["docker", "stats", "--no-stream", "--format", "{{.Name}}|{{.CPUPerc}}|{{.MemUsage}}"],
                             capture_output=True, text=True, timeout=60).stdout
     stats = {}

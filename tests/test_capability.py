@@ -44,6 +44,23 @@ class ContractTest(unittest.TestCase):
         self.assertFalse((self.framework / "catalog" / "sample-widget").exists())
         self.assertEqual(paths.capability_root("sample-widget"), folder)
 
+    def test_a_failed_install_leaves_the_capability_off(self):
+        (self.machine.etc / "machine.json").write_text('{"name": "t", "capabilities": []}')
+        self.assertEqual(self.machine.run("capability", "new", "sample-widget", "--machine").returncode, 0)
+        install = self.machine.etc / "capabilities" / "sample-widget" / "install"
+        seen = self.machine.home / "listed-during-install"
+        listed = f"cp {self.machine.etc / 'machine.json'} {seen}"
+        listed_now = lambda: json.loads((self.machine.etc / "machine.json").read_text())["capabilities"]
+        for code, wanted in ((1, []), (0, ["sample-widget"])):
+            install.write_text(f"#!/bin/sh\n{listed}\nexit {code}\n")
+            install.chmod(0o755)
+            result = self.machine.run("capability", "enable", "sample-widget", "--no-refresh")
+            self.assertEqual(result.returncode == 0, code == 0, result.stdout + result.stderr)
+            self.assertEqual(listed_now(), wanted)
+            self.assertIn("sample-widget", seen.read_text(), "its own command must work while it installs")
+        recorded = json.loads((self.machine.state / "capabilities.json").read_text())
+        self.assertIn("sample-widget", json.dumps(recorded))
+
     def test_same_name_in_both_places_is_an_error(self):
         catalog = self.framework / "catalog" / "shared"
         machine = self.machine.etc / "capabilities" / "shared"

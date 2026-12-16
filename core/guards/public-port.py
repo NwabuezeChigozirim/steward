@@ -2,7 +2,7 @@ import re
 
 from steward import exposure
 from steward.config import ConfigError
-from steward.shell import approved, program, segments
+from steward.shell import approved, calls
 
 NAME = "public-port"
 SUMMARY = "Containers publish no port on public addresses unless it is declared public"
@@ -24,6 +24,8 @@ def published(args: list[str]) -> list[str]:
             values.append(args[index + 1])
         elif word.startswith("--publish="):
             values.append(word.split("=", 1)[1])
+        elif re.fullmatch(r"-[dit]+p", word) and index + 1 < len(args):
+            values.append(args[index + 1])
         elif re.fullmatch(r"-p\S+", word):
             values.append(word[2:])
     return values
@@ -33,13 +35,16 @@ def check(event):
     if approved(event.command, NAME):
         return None
     public = declared()
-    for words in segments(event.command):
-        name, args = program(words)
+    for call in calls(event.command, event.cwd):
+        name, args = call.name, call.args
+        if args[:1] == ["container"]:
+            args = args[1:]
         if name not in ("docker", "podman") or not args or args[0] not in ("run", "create"):
             continue
         if "-P" in args or "--publish-all" in args:
             return "--publish-all exposes every port on all addresses. Publish only what you need, on 127.0.0.1."
-        if "--network=host" in args or ("--network" in args and args[args.index("--network") + 1:][:1] == ["host"]):
+        if {"--network=host", "--net=host"} & set(args) or any(
+                a in ("--network", "--net") and args[i + 1:i + 2] == ["host"] for i, a in enumerate(args)):
             return ("Host networking exposes every port the container opens. Use a Docker network and publish "
                     "only declared ports.")
         for value in published(args):

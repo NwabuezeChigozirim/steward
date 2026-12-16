@@ -2,12 +2,13 @@
 
 New events since the last review go to the review agent, which only sorts them into mistake types and
 describes new types. Steward checks its answer strictly and does the counting itself. A type that reaches
-its threshold (2, or 1 for secrets, exposure and destructive actions) is due for a proposed rule.
+its threshold (2, or 1 for secrets, exposure and destructive actions) is due for a proposed rule. Only
+occurrences that nothing stopped count towards it: what a guard already blocks needs no new rule.
 
 Ledger: <state>/ledger/<type-id>.json
 
     {"id": "push-without-tests", "summary": "...", "wrong": "...", "right": "...", "scope": "machine",
-     "ladder": "hook", "sensitive": false, "status": "open", "count": 2, "agents": ["codex"],
+     "ladder": "hook", "sensitive": false, "status": "open", "count": 2, "escaped": 2, "agents": ["codex"],
      "evidence": [{"time": "...", "kind": "blocked", "summary": "..."}], "first_seen": "...",
      "last_seen": "...", "proposal": null}
 
@@ -15,17 +16,19 @@ scope: machine, role, this-machine or project:<name> (D23). ladder: impossible, 
 (D18). status: open, proposed, installed, broken (came back after its rule was installed) or dismissed.
 """
 
+import calendar
 import json
 import os
 import re
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 from steward import events, paths
 from steward.config import ConfigError
 
-KEYS = {"id", "summary", "wrong", "right", "scope", "ladder", "sensitive", "status", "count", "agents", "evidence",
+KEYS = {"id", "summary", "wrong", "right", "scope", "ladder", "sensitive", "status", "count", "escaped", "agents", "evidence",
         "first_seen", "last_seen", "proposal"}
 NEW_TYPE_KEYS = {"id", "summary", "wrong", "right", "scope", "ladder", "sensitive"}
 LADDER = ("impossible", "hook", "check", "command", "rule")
@@ -35,6 +38,7 @@ SCOPE = re.compile(r"^(machine|role|this-machine|project:[a-z0-9][a-z0-9._-]{0,6
 REVIEWED_KINDS = ("blocked", "tool-failed", "correction", "manual")
 MAX_EVENTS = 200
 EVIDENCE_KEPT = 10
+OVERDUE_DAYS = 3
 
 
 def ledger_dir() -> Path:
@@ -45,7 +49,11 @@ def cursor_file() -> Path:
     return paths.state_root() / "review" / "cursor.json"
 
 
-def _write(path: Path, data) -> None:
+def last_run_file() -> Path:
+    return paths.state_root() / "review" / "last-run.json"
+
+
+def write_json(path: Path, data) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
     temporary = path.with_name(f".{path.name}.tmp")
@@ -91,6 +99,8 @@ def ledger() -> dict[str, dict]:
             data = json.loads(path.read_text(encoding="utf-8"))
         except ValueError:
             raise ConfigError(f"{path} is not valid JSON") from None
+        if isinstance(data, dict) and "count" in data:
+            data.setdefault("escaped", data["count"])  # written before D112
         problems = validate_type(data, KEYS) if isinstance(data, dict) else ["must be an object"]
         if not problems and path.stem != data["id"]:
             problems.append("id must match the file name")
@@ -104,40 +114,43 @@ def save(entry: dict) -> None:
     problems = validate_type(entry, KEYS)
     if problems:
         raise ConfigError(f"refusing to write ledger entry {entry.get('id')}: " + "; ".join(problems))
-    _write(ledger_dir() / f"{entry['id']}.json", entry)
+    write_json(ledger_dir() / f"{entry['id']}.json", entry)
 
 
 def threshold(entry: dict) -> int:
     return 1 if entry["sensitive"] else 2
 
 
+def stopped(event: dict) -> bool:
+    """True when a guard blocked it or a Git hook put it right, so it did no harm."""
+    return bool(event.get("kind") == "blocked" and event.get("guard")) or event.get("agent") == "git-hook"
+
+
 def due(entries: dict[str, dict]) -> list[dict]:
     """Broken rules first, then open types at their threshold, most frequent first."""
     broken = [e for e in entries.values() if e["status"] == "broken"]
-    ready = [e for e in entries.values() if e["status"] == "open" and e["count"] >= threshold(e)]
-    return broken + sorted(ready, key=lambda e: (-e["count"], e["id"]))
+    ready = [e for e in entries.values() if e["status"] == "open" and e["escaped"] >= threshold(e)]
+    return broken + sorted(ready, key=lambda e: (-e["escaped"], e["id"]))
 
 
-def _cursor() -> tuple[str, int]:
+def _cursor(path: Path) -> tuple[str, int]:
     try:
-        data = json.loads(cursor_file().read_text())
+        data = json.loads(path.read_text())
         return data["until"], int(data.get("seen_at_until", 0))
     except (OSError, ValueError, KeyError):
         return "", 0
 
 
 def last_reviewed() -> str:
-    return _cursor()[0]
+    return _cursor(cursor_file())[0]
 
 
-def new_events() -> list[dict]:
-    """Reviewable events after the cursor. Times have one-second resolution, so the cursor also counts how
-    many events at its own second were already reviewed."""
-    since, seen = _cursor()
+def after_cursor(entries: list[dict], cursor: Path) -> list[dict]:
+    """The entries after a cursor. Times have one-second resolution, so the cursor also counts how many
+    entries at its own second were already reviewed."""
+    since, seen = _cursor(cursor)
     fresh, at_since = [], 0
-    for entry in events.read_all():
-        if entry.get("kind") not in REVIEWED_KINDS:
-            continue
+    for entry in entries:
         stamp = entry.get("time", "")
         if stamp == since:
             at_since += 1
@@ -146,17 +159,43 @@ def new_events() -> list[dict]:
         elif stamp < since:
             continue
         fresh.append(entry)
-    return fresh[:MAX_EVENTS]
+    return fresh
 
 
-def advance(reviewed: list[dict]) -> None:
-    """Move the cursor past the reviewed events."""
+def unreviewed() -> list[dict]:
+    return after_cursor([e for e in events.read_all() if e.get("kind") in REVIEWED_KINDS], cursor_file())
+
+
+def new_events() -> list[dict]:
+    return unreviewed()[:MAX_EVENTS]
+
+
+def overdue(now: float | None = None) -> str:
+    """Says so when logged mistakes wait for a review that does not come; '' when all is well."""
+    waiting = unreviewed()
+    if not waiting:
+        return ""
+    try:
+        oldest = calendar.timegm(time.strptime(waiting[0]["time"], "%Y-%m-%dT%H:%M:%SZ"))
+    except ValueError:
+        return ""
+    days = int(((now or time.time()) - oldest) // 86400)
+    return f"{len(waiting)} logged mistakes wait for the nightly review, the oldest for {days} days" if days > OVERDUE_DAYS else ""
+
+
+def record_run(problem: str = "") -> None:
+    write_json(last_run_file(), {"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "problem": problem})
+
+
+def advance(reviewed: list[dict], cursor: Path | None = None) -> None:
+    """Move the cursor past the reviewed entries."""
     if not reviewed:
         return
-    since, seen = _cursor()
+    cursor = cursor or cursor_file()
+    since, seen = _cursor(cursor)
     until = reviewed[-1]["time"]
     count = sum(1 for e in reviewed if e["time"] == until) + (seen if until == since else 0)
-    _write(cursor_file(), {"until": until, "seen_at_until": count})
+    write_json(cursor, {"until": until, "seen_at_until": count})
 
 
 def prompt(fresh: list[dict], entries: dict[str, dict]) -> str:
@@ -250,7 +289,7 @@ def apply(fresh: list[dict], new_types: list[dict], assigned: dict[int, str | No
     """Count the sorted events into the ledger; returns the ids that changed."""
     entries = ledger()
     for item in new_types:
-        entries[item["id"]] = {**item, "status": "open", "count": 0, "agents": [], "evidence": [],
+        entries[item["id"]] = {**item, "status": "open", "count": 0, "escaped": 0, "agents": [], "evidence": [],
                                "first_seen": None, "last_seen": None, "proposal": None}
     changed = set()
     for index, type_id in sorted(assigned.items()):
@@ -258,12 +297,13 @@ def apply(fresh: list[dict], new_types: list[dict], assigned: dict[int, str | No
             continue
         entry, event = entries[type_id], fresh[index]
         entry["count"] += 1
+        entry["escaped"] += not stopped(event)
         entry["agents"] = sorted(set(entry["agents"]) | {event["agent"]})
         entry["evidence"] = (entry["evidence"] + [{"time": event["time"], "kind": event["kind"],
                                                    "summary": event["summary"]}])[-EVIDENCE_KEPT:]
         entry["first_seen"] = entry["first_seen"] or event["time"]
         entry["last_seen"] = event["time"]
-        if entry["status"] == "installed":
+        if entry["status"] == "installed" and not stopped(event):
             entry["status"] = "broken"
         changed.add(type_id)
     for type_id in changed:

@@ -1,31 +1,38 @@
 #!/usr/bin/env python3
 # @command  bootstrap
-# @summary  Install Steward, the three harnesses, and the core enforcement
+# @summary  Turn a new server into a finished Steward machine, or finish setting one up
 # @writes   yes
 # @risk     high
 #
-# Usage: steward bootstrap start --name NAME --operator-name "<Git name>" --operator-email EMAIL [--dry-run]
-#        steward bootstrap [--dry-run]
-#        steward bootstrap status
+# Usage: steward bootstrap [--dry-run]
+#        steward bootstrap start [--name NAME] [--operator-name "<Git name>"] [--operator-email EMAIL]
+#                                [--agents a,b] [--capabilities a,b] [--host-apps] [--domain example.com]
+#                                [--coolify-version V] [--settings-repo owner/name] [--restore]
+#                                [--[no-]settings-backup] [--[no-]secure-access] [--dry-run]
+#        steward bootstrap status [--json]
 #
-# Creates the machine repository, the operator identity, and the secrets index.
-# Installs Claude Code, Codex, and Cursor when those CLIs are missing, using
-# each vendor's installer and no Steward-chosen version. Walks the operator
-# through signing in to each harness (vendor login commands only; no tokens in
-# chat). Then writes agents.json, installs the commit-authorship Git hooks, and
-# runs steward apply --install so every signed-in harness is wired. Running
-# bootstrap is the operator's approval for that install; it does not ask again.
-# It runs steward doctor and uses doctor's exit code. It does not report
-# success when doctor fails. It does not install packages, Docker, Tailscale,
-# or a hosting platform. --dry-run shows the changes and makes none. A failed
-# step leaves earlier steps in place; running it again continues there.
+# In a terminal, bootstrap asks what you want and then sets it all up: packages
+# and security updates, swap, the settings repository, the agents' rules and
+# guards, SSH and the firewall, the agents and their commands, Docker, every
+# chosen capability, hosting, backups, and a private copy of the settings on
+# GitHub. start gives the answers as options instead; what is left out keeps
+# what this machine has, or the default. --restore rebuilds a server from its
+# saved settings. Running bootstrap is the operator's approval for all of it,
+# including steward apply --install, steward ssh apply and the firewall.
+#
+# It waits when only the operator can go on: signing in, a first key login, the
+# Coolify account and token, DNS, the gate's password. Without a terminal it
+# exits 3 there. Run it again at any time: it continues where it stopped, keeps
+# existing settings, and repeats nothing that is in order. It says it is
+# finished only when a new run of steward doctor passes; it exits 1 when doctor
+# fails. --dry-run shows the changes and makes none.
 import argparse
 import os
-import subprocess
 import sys
 
 from steward import EXIT_FAILED, EXIT_REFUSED, EXIT_USAGE
 from steward import bootstrap as bs
+from steward.bootstrap import answers, common
 from steward.config import ConfigError
 
 
@@ -35,55 +42,96 @@ class Parser(argparse.ArgumentParser):
         sys.exit(EXIT_USAGE)
 
 
+def names(text: str) -> list[str]:
+    return [word for word in text.replace(",", " ").split() if word]
+
+
 def parser() -> Parser:
     top = Parser(prog="steward bootstrap", add_help=False)
     actions = top.add_subparsers(dest="action", parser_class=Parser)
     start = actions.add_parser("start", add_help=False)
-    for option in ("--name", "--operator-name", "--operator-email"):
-        start.add_argument(option, required=True)
-    actions.add_parser("status", add_help=False)
+    for option in ("--name", "--operator-name", "--operator-email", "--domain", "--coolify-version", "--settings-repo"):
+        start.add_argument(option)
+    start.add_argument("--agents", type=names)
+    start.add_argument("--capabilities", type=names)
+    start.add_argument("--host-apps", action="store_true")
+    start.add_argument("--restore", action="store_true")
+    start.add_argument("--settings-backup", action=argparse.BooleanOptionalAction)
+    start.add_argument("--secure-access", action=argparse.BooleanOptionalAction)
+    status = actions.add_parser("status", add_help=False)
+    status.add_argument("--json", action="store_true")
     return top
 
 
-def status() -> int:
+def given(opts) -> dict:
+    """The options over what this machine has now."""
+    data = answers.current()
+    for key in ("name", "operator_name", "operator_email", "domain", "coolify_version", "settings_repo", "agents",
+                "capabilities"):
+        if getattr(opts, key) is not None:
+            data[key] = getattr(opts, key)
+    if opts.restore:
+        data.update(restore=True, agents=opts.agents or [], capabilities=opts.capabilities or [])
+    if opts.host_apps:
+        data["capabilities"] = [*data["capabilities"], *answers.HOSTING]
+    if opts.settings_repo and opts.settings_backup is None:
+        data["settings_backup"] = True
+    for key in ("settings_backup", "secure_access"):
+        if getattr(opts, key) is not None:
+            data[key] = getattr(opts, key)
+    return data
+
+
+def settings(opts, dry_run: bool) -> dict | None:
+    if opts.action == "start":
+        data = given(opts)
+        return answers.validated(data) if dry_run else answers.save(data)
     try:
-        config = bs.settings()
+        return answers.load()
     except ConfigError:
-        config = None
-    for step in bs.STEPS:
-        try:
-            done = config is not None and step.done(config)
-        except (ConfigError, OSError, ValueError, KeyError, subprocess.SubprocessError):
-            done = False
-        print(f"  {'done   ' if done else 'pending'}  {step.name:<15} {step.summary}")
-    return 0
+        if not bs.interactive():
+            raise
+    data = answers.ask()
+    print("\n" + "\n".join(f"  {line}" for line in answers.summary(data)))
+    if input("\nGo ahead? [Y/n]: ").strip().lower() not in ("", "y", "yes"):
+        print("Stopped. Nothing was changed.")
+        return None
+    return data if dry_run else answers.save(data)
 
 
 def main(args: list[str]) -> int:
     dry_run = "--dry-run" in args
     opts = parser().parse_args([arg for arg in args if arg != "--dry-run"])
     if os.geteuid() != 0:
-        print("steward bootstrap: run it as root on the new machine", file=sys.stderr)
+        print("steward bootstrap: run it as root (sudo steward bootstrap)", file=sys.stderr)
         return EXIT_REFUSED
+    if dry_run or opts.action == "status":
+        common.look_only()
     try:
         if opts.action == "status":
-            return status()
-        config = None
-        if opts.action == "start":
-            given = {key: value for key, value in vars(opts).items() if key != "action"}
-            config = bs.validated_settings(given)
-            if dry_run:
-                print(f"Would save bootstrap settings for {config['name']}.")
-            else:
-                bs.save_settings(given)
-                config = None
-        bs.execute(config, dry_run=dry_run)
+            config = answers.load()
+            if opts.json:
+                print(bs.as_json(config))
+                return 0
+            for summary, done in bs.status(config):
+                print(f"  {'done   ' if done else 'pending'}  {summary}")
+            return 0
+        config = settings(opts, dry_run)
+        if config is None:
+            return EXIT_REFUSED
+        if dry_run:
+            bs.dry_run(config)
+            return 0
+        bs.execute(config, pause=bs.pause_in_terminal if bs.interactive() else None)
         return 0
     except bs.OperatorNeeded as need:
-        print(f"\nWaiting for the operator:\n{need}")
+        print(f"\nWaiting for you:\n\n{need}\n\nThen run: steward bootstrap")
         return EXIT_REFUSED
-    except (ConfigError, OSError) as error:
-        print(f"steward bootstrap: {error}", file=sys.stderr)
+    except (KeyboardInterrupt, EOFError):
+        print("\nStopped. Run steward bootstrap to continue.", file=sys.stderr)
+        return EXIT_REFUSED
+    except (ConfigError, OSError, ValueError) as error:
+        print(f"\nsteward bootstrap: {error}", file=sys.stderr)
         return EXIT_FAILED
 
 

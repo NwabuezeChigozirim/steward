@@ -38,6 +38,44 @@ def save(data: dict) -> None:
     os.replace(temporary, path)
 
 
+def set_capability(name: str, on: bool) -> None:
+    """Change one name in the file as it is now: an install may have edited settings meanwhile."""
+    data = load()
+    names = set(data["capabilities"])
+    names.add(name) if on else names.discard(name)
+    data["capabilities"] = sorted(names)
+    save(data)
+
+
+def set_up_file() -> Path:
+    return paths.state_root() / "capabilities.json"
+
+
+def set_up() -> list[str] | None:
+    """Capabilities whose install ran on this machine. machine.json alone cannot say: restored settings list
+    capabilities that were only ever installed on the old server. None when nothing was recorded yet."""
+    try:
+        names = json.loads(set_up_file().read_text(encoding="utf-8"))["installed"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return [n for n in names if isinstance(n, str)] if isinstance(names, list) else None
+
+
+def save_set_up(names: list[str]) -> None:
+    path = set_up_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.tmp")
+    temporary.write_text(json.dumps({"installed": sorted(set(names))}, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def mark_set_up(name: str, on: bool) -> None:
+    known = set_up()
+    if known is None:  # an older install: what it lists was installed here
+        known = [n for n in paths.enabled_capabilities() if n != name]
+    save_set_up([*known, name] if on else [n for n in known if n != name])
+
+
 def capability_root(name: str) -> Path:
     if name in paths.capability_conflicts():
         raise ConfigError(f"capability '{name}' exists in both the catalog and the machine repository")

@@ -22,6 +22,13 @@ def live_path(target: str) -> Path:
     return install_root() / target.lstrip("/")
 
 
+def live() -> bool:
+    """True when the agents on this machine run on the files apply installed. A command pointed at another
+    machine repository (a test, a trial) must never rewrite the real ones."""
+    here = "STEWARD_INSTALL_ROOT" in os.environ or paths.machine_root() == Path("/etc/steward")
+    return here and live_path(render.POLICY_TARGET).is_file()
+
+
 def backup_dir() -> Path:
     return paths.backups_root() / "apply" / time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
 
@@ -29,6 +36,8 @@ def backup_dir() -> Path:
 def _backup(path: Path, folder: Path) -> None:
     if not (path.exists() or path.is_symlink()):
         return
+    folder.mkdir(parents=True, exist_ok=True)
+    os.chmod(folder, 0o700)  # copies keep their own modes, so the folder keeps them private
     copy = folder / str(path).lstrip("/")
     copy.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():

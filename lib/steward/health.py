@@ -88,6 +88,27 @@ def failed_units(ignore: set[str]) -> list[str]:
     return [u for u in units if u not in ignore and not u.startswith("run-u")]
 
 
+def lost_at_reboot() -> list[tuple[str, str, str]]:
+    """(subject, problem, fix) for Docker or a running container that would not come back after a reboot."""
+    from steward import live
+    ids = live.run(["docker", "ps", "-q"]).split()
+    problems = []
+    enabled = subprocess.run(["systemctl", "is-enabled", "docker.service"], capture_output=True, text=True, timeout=30)
+    if enabled.stdout.strip() in ("disabled", "masked"):
+        problems.append(("docker", "does not start at boot, so no container comes back",
+                         "Run: systemctl enable docker"))
+    if ids:
+        output = live.run(["docker", "inspect", "--format",
+                           "{{.Name}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.AutoRemove}}", *ids])
+        for line in sorted(output.splitlines()):
+            name, policy, removed = line.lstrip("/").split("|")
+            if removed != "true" and policy in ("", "no"):
+                problems.append((name, "would not come back after a reboot (restart policy no)",
+                                 f"Run: docker update --restart unless-stopped {name}, and set restart: "
+                                 "unless-stopped where it is defined"))
+    return problems
+
+
 def troubled_containers() -> list[tuple[str, str]]:
     output = subprocess.run(["docker", "ps", "-a", "--format", "{{.Names}}|{{.Status}}|{{.State}}"],
                             capture_output=True, text=True, timeout=30).stdout

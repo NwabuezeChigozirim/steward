@@ -11,7 +11,7 @@ PLUGIN = f"{MARKETPLACE}/steward"
 
 EVENTS = (("SessionStart", "session-start", None, 30), ("UserPromptSubmit", "prompt", None, 10),
           ("PreToolUse", "before-tool", "*", 10), ("PostToolUse", "after-tool", "*", 10),
-          ("PostToolUseFailure", "tool-failed", "*", 10), ("SessionEnd", "session-end", None, 10))
+          ("PostToolUseFailure", "tool-failed", "*", 10), ("Stop", "stop", None, 30), ("SessionEnd", "session-end", None, 10))
 
 
 def hooks(context: Context) -> dict:
@@ -21,7 +21,8 @@ def hooks(context: Context) -> dict:
         if matcher:
             group = {"matcher": matcher, **group}
         result[event] = [group]
-    return {"hooks": result}
+    # Claude Code otherwise tells its agent to sign commits and pull requests, which the attribution guard then blocks.
+    return {"hooks": result, "attribution": {"commit": "", "pr": "", "sessionUrl": False}}
 
 
 def command_file(command: dict) -> str:

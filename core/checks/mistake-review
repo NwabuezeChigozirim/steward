@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+# @check    mistake-review
+# @summary  The nightly review of mistakes and repeated requests runs and succeeds
+#
+# The mistake loop only learns when steward review run happens (D21, D31).
+# Reports a timer that is missing or stopped, a last run that failed, and
+# logged mistakes that have waited more than three days.
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from steward import review
+from steward.checks import finding
+
+failed = False
+units = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
+fix = "Ask the operator, then run steward apply --install, which installs the timer"
+if not (units / "steward-review.timer").is_file():
+    failed = True
+    finding("steward-review.timer", "the nightly review is not installed, so repeated mistakes are never found", fix)
+elif shutil.which("systemctl") and str(units) == "/etc/systemd/system" and subprocess.run(
+        ["systemctl", "is-active", "--quiet", "steward-review.timer"]).returncode != 0:
+    failed = True
+    finding("steward-review.timer", "is installed but not running", fix)
+try:
+    problem = json.loads(review.last_run_file().read_text()).get("problem")
+except (OSError, ValueError):
+    problem = ""
+if problem:
+    failed = True
+    finding("last review", f"failed: {problem}", "Run steward review run and fix what it reports")
+late = review.overdue()
+if late:
+    failed = True
+    finding("mistake log", late, "Run steward review run")
+sys.exit(1 if failed else 0)

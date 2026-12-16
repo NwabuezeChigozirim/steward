@@ -8,13 +8,16 @@ import re
 from dataclasses import dataclass, field
 
 AGENTS = ("claude-code", "codex", "cursor", "grok")
-EVENTS = ("session-start", "prompt", "before-tool", "after-tool", "tool-failed", "session-end")
+EVENTS = ("session-start", "prompt", "before-tool", "after-tool", "tool-failed", "stop", "session-end")
 
-SHELL_TOOLS = {"Bash", "Shell", "exec_command", "shell", "run_terminal_command"}
+SHELL_TOOLS = {"Bash", "Shell", "exec_command", "shell", "run_terminal_command", "Monitor", "monitor"}
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "Delete", "StrReplace",
               "search_replace", "hashline_edit", "write"}
-QUESTION_TOOLS = {"AskUserQuestion", "request_user_input", "AskQuestion", "askQuestion", "ask_user_question"}
+READ_TOOLS = {"Read", "read_file", "Grep", "grep"}
+QUESTION_TOOLS = {"AskUserQuestion", "request_user_input", "request_user_input_async", "AskQuestion", "askQuestion",
+                  "ask_user_question"}
 PATH_KEYS = ("file_path", "path", "target_file", "filePath", "notebook_path")
+TERMINAL = re.compile(r"(?i)terminal|shell")
 PATCH_FILE = re.compile(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", re.M)
 
 
@@ -39,6 +42,8 @@ def tool_kind(name: str) -> str:
         return "shell"
     if name in EDIT_TOOLS:
         return "edit"
+    if name in READ_TOOLS:
+        return "read"
     if name in QUESTION_TOOLS:
         return "question"
     if name.startswith(("mcp__", "MCP:")):
@@ -58,8 +63,10 @@ def parse(agent: str, event: str, text: str) -> HookEvent:
     hook = HookEvent(agent=agent, event=event, raw=raw, tool=tool, kind=tool_kind(tool), cwd=cwd,
                      session=str(raw.get("session_id") or raw.get("conversation_id") or ""),
                      prompt=raw.get("prompt") or "", tool_input=tool_input,
-                     tool_output=raw.get("tool_response", raw.get("tool_output")))
+                     tool_output=raw.get("tool_response", raw.get("tool_output", raw.get("toolResult"))))
     command = tool_input.get("command")
+    if hook.kind in ("mcp", "other") and isinstance(command, str) and TERMINAL.search(tool):
+        hook.kind = "shell"
     if hook.kind == "shell" and isinstance(command, str):
         hook.command = command
     if tool == "apply_patch" and isinstance(command, str):

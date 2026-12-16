@@ -11,14 +11,21 @@ from steward import paths  # noqa: E402
 
 UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
 STEWARD = paths.framework_root() / "bin" / "steward"
+HOME = paths.admin_home()  # the review agent signs in from here; a system service starts without HOME
 files = {UNITS / "steward-review.service": f"[Unit]\nDescription=Steward: review new agent mistakes\n\n[Service]\n"
-                                          f"Type=oneshot\nExecStart={STEWARD} review run --propose\nCPUQuota=100%\n"
+                                          f"Type=oneshot\nEnvironment=HOME={HOME}\n"
+                                          f"Environment=PATH={HOME}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+                                          f"ExecStart={STEWARD} review run --propose\nCPUQuota=100%\n"
                                           "MemoryMax=3G\nTimeoutStartSec=2h\n",
          UNITS / "steward-review.timer": "[Unit]\nDescription=Steward: mistake review nightly\n\n[Timer]\n"
                                          "OnCalendar=*-*-* 04:13\nRandomizedDelaySec=20m\nPersistent=true\n\n"
                                          "[Install]\nWantedBy=timers.target\n"}
 if "--dry-run" in sys.argv[1:]:
     print("Would write " + ", ".join(str(p) for p in files) + " and enable the timer")
+    sys.exit(0)
+if all(path.is_file() and path.read_text() == content for path, content in files.items()) and subprocess.run(
+        ["systemctl", "is-active", "--quiet", "steward-review.timer"]).returncode == 0:
+    print("The nightly review is already installed.")
     sys.exit(0)
 for path, content in files.items():
     path.write_text(content)

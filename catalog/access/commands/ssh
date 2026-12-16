@@ -19,6 +19,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from steward import EXIT_FAILED, EXIT_USAGE, access, events, safeapply, todos
@@ -35,13 +36,20 @@ class Parser(argparse.ArgumentParser):
         sys.exit(EXIT_USAGE)
 
 
+def password_refused() -> bool:
+    """True when the server offers keys and no password. It may still be reloading, so ask for a few seconds."""
+    for _ in range(10):
+        answer = subprocess.run(["ssh", *SSH_OPTIONS, "-o", "PubkeyAuthentication=no", "-o",
+                                 "PreferredAuthentications=password,keyboard-interactive", "root@127.0.0.1", "true"],
+                                capture_output=True, text=True, timeout=90)
+        if answer.returncode != 0 and access.only_keys_offered(answer.stderr):
+            return True
+        time.sleep(1)
+    return False
+
+
 def verify_login() -> list[str]:
-    problems = []
-    password = subprocess.run(["ssh", *SSH_OPTIONS, "-o", "PubkeyAuthentication=no", "-o",
-                               "PreferredAuthentications=password,keyboard-interactive", "root@127.0.0.1", "true"],
-                              capture_output=True, text=True, timeout=30)
-    if password.returncode == 0 or "publickey" not in password.stderr:
-        problems.append("password login was not refused with publickey only")
+    problems = [] if password_refused() else ["password login was not refused with publickey only"]
     with tempfile.TemporaryDirectory() as scratch:
         key = Path(scratch) / "probe"
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "steward-ssh-probe", "-f", str(key)],
@@ -53,7 +61,7 @@ def verify_login() -> list[str]:
             with open(authorized, "a", encoding="utf-8") as handle:
                 handle.write(line)
             login = subprocess.run(["ssh", *SSH_OPTIONS, "-o", "IdentitiesOnly=yes", "-i", str(key),
-                                    "root@127.0.0.1", "true"], capture_output=True, text=True, timeout=30)
+                                    "root@127.0.0.1", "true"], capture_output=True, text=True, timeout=90)
             if login.returncode != 0:
                 problems.append(f"a fresh key login failed: {login.stderr.strip()[-200:]}")
         finally:

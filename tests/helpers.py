@@ -7,6 +7,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 STEWARD = ROOT / "bin" / "steward"
 sys.path.insert(0, str(ROOT / "lib"))
+# steward run points STEWARD_HOME at the installed copy; the tests are about this one.
+os.environ.pop("STEWARD_HOME", None)
 
 VALID_HEADER = """#!/usr/bin/env bash
 # @command  {name}

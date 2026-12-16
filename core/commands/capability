@@ -7,17 +7,19 @@
 # Usage: steward capability list [--json]
 #        steward capability check [<name>]
 #        steward capability new <name> [--machine]
-#        steward capability enable <name> [--pin VERSION] [--dry-run]
-#        steward capability disable <name> [--dry-run]
+#        steward capability enable <name> [--pin VERSION] [--no-refresh] [--dry-run]
+#        steward capability disable <name> [--no-refresh] [--dry-run]
 #
 # check reports a folder that breaks the capability contract, and a name that
 # exists in both the catalog and the machine repository. new writes a folder
 # that passes check, in the framework catalog, or in the machine repository
-# with --machine. enable runs the capability's install (idempotent), then adds
-# the name to machine.json. It does not copy the folder and it does not rewrite
-# harness files. disable runs uninstall, then removes the name. --dry-run
-# changes nothing. Enabling changes shared machine configuration, so do it only
-# when the operator asks.
+# with --machine. enable adds the name to machine.json and runs the capability's
+# install (idempotent), so a timer the install starts already finds its command;
+# when the install fails the name is taken out again. disable runs uninstall,
+# then removes the name. Both then bring the agents' policy, hooks and plugins
+# up to date (steward apply --install), unless --no-refresh or the agents were
+# never set up here. --dry-run changes nothing. Enabling changes shared machine
+# configuration, so do it only when the operator asks.
 import json
 import stat
 import subprocess
@@ -25,7 +27,7 @@ import sys
 from pathlib import Path
 
 from steward import EXIT_FAILED, EXIT_REFUSED, EXIT_USAGE, machine, paths
-from steward import contract
+from steward import contract, install
 from steward.config import ConfigError
 
 ACTIONS = ("list", "check", "new", "enable", "disable")
@@ -145,7 +147,23 @@ def create(name: str, machine_local: bool) -> int:
     return 0
 
 
-def change(action: str, name: str, config: dict, dry_run: bool, pin: str | None = None) -> int:
+def refresh(action: str, name: str) -> int:
+    """Policy, skills and commands come from the enabled capabilities, so the agents' files follow at once."""
+    if not install.live():
+        return 0
+    result = subprocess.run([str(paths.framework_root() / "bin" / "steward"), "apply", "--install",
+                             "--operator-approved", f"steward capability {action} {name}"],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        print((result.stdout + result.stderr).strip(), file=sys.stderr)
+        return fail(f"{name} is {action}d, but the agents' files were not brought up to date; "
+                    "run steward apply --check", EXIT_FAILED)
+    print("Brought the agents' policy, hooks and plugins up to date.")
+    return 0
+
+
+def change(action: str, name: str, config: dict, dry_run: bool, pin: str | None = None,
+           with_refresh: bool = True) -> int:
     if name in conflicts():
         return fail(f"'{name}' exists in both the catalog and the machine repository", EXIT_FAILED)
     if name not in machine.all_capabilities():
@@ -171,15 +189,25 @@ def change(action: str, name: str, config: dict, dry_run: bool, pin: str | None 
                     return fail(f"{name} fills the {slot} slot, which {other} already fills", EXIT_REFUSED)
     script = machine.capability_root(name) / ("install" if action == "enable" else "uninstall")
     extra = ["--pin", pin] if pin else []
-    result = subprocess.run([str(script), *(["--dry-run"] if dry_run else []), *extra])
-    if result.returncode != 0 or dry_run:
-        return result.returncode
-    names = set(config["capabilities"])
-    names.add(name) if action == "enable" else names.discard(name)
-    config["capabilities"] = sorted(names)
-    machine.save(config)
+    command = [str(script), *(["--dry-run"] if dry_run else []), *extra]
+    if dry_run:
+        return subprocess.run(command).returncode
+    before = config["capabilities"]
+    if action == "enable" and name not in before:
+        machine.save({**config, "capabilities": sorted([*before, name])})
+    done = False
+    try:
+        code = subprocess.run(command).returncode
+        done = code == 0
+    finally:
+        if action == "enable" and name not in before and not done:
+            machine.set_capability(name, False)
+    if not done:
+        return code
+    machine.set_capability(name, action == "enable")
+    machine.mark_set_up(name, action == "enable")
     print(f"{'Enabled' if action == 'enable' else 'Disabled'} {name} in {machine.machine_file()}")
-    return 0
+    return refresh(action, name) if with_refresh else 0
 
 
 def _take_pin(args: list[str]) -> tuple[list[str] | None, str | None]:
@@ -198,7 +226,8 @@ def main(args: list[str]) -> int:
     dry_run = "--dry-run" in args
     as_json = "--json" in args
     machine_local = "--machine" in args
-    words = [a for a in args if a not in ("--dry-run", "--json", "--machine")]
+    with_refresh = "--no-refresh" not in args
+    words = [a for a in args if a not in ("--dry-run", "--json", "--machine", "--no-refresh")]
     if not words or words[0] not in ACTIONS:
         return fail("usage: steward capability list | check [<name>] | new <name> [--machine] | "
                     "enable <name> | disable <name>", EXIT_USAGE)
@@ -225,7 +254,7 @@ def main(args: list[str]) -> int:
         config = {"capabilities": []}
     if action == "list":
         return list_capabilities(config, as_json)
-    return change(action, words[1], config, dry_run, pin)
+    return change(action, words[1], config, dry_run, pin, with_refresh)
 
 
 sys.exit(main(sys.argv[1:]))
