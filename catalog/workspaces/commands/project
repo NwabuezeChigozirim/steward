@@ -7,6 +7,7 @@
 # Usage: steward project list [--json]
 #        steward project new <slug> --purpose "<what it is>" [--no-remote --remote-why "<why>"] [--dry-run]
 #        steward project register <slug> --purpose "<...>" [--no-remote --remote-why "<why>"] [--archived]
+#        steward project group <slug> [--undo --remote-why "<why it has no remote>"]
 #        steward project remote <slug> [--dry-run]
 #        steward project sizes
 #        steward project clean <slug> [--confirm]
@@ -18,7 +19,9 @@
 # first commit, and a private GitHub repository (unless --no-remote). clean
 # lists rebuildable caches (node_modules, .next, target, ...) with sizes and
 # deletes them only with --confirm. archive writes a checksummed tarball to the
-# backup directory, then removes the workspace unless --keep.
+# backup directory, then removes the workspace unless --keep. group marks a
+# registered folder that only holds several repositories, so each of them is
+# checked for a remote and for stale work instead of the folder.
 import argparse
 import hashlib
 import json
@@ -86,6 +89,10 @@ def main(args: list[str]) -> int:
             sub.add_argument("--dry-run", action="store_true")
         else:
             sub.add_argument("--archived", action="store_true")
+    group = actions.add_parser("group", add_help=False)
+    group.add_argument("slug")
+    group.add_argument("--undo", action="store_true")
+    group.add_argument("--remote-why")
     remote = actions.add_parser("remote", add_help=False)
     remote.add_argument("slug")
     remote.add_argument("--dry-run", action="store_true")
@@ -130,7 +137,9 @@ def main(args: list[str]) -> int:
                     flags = []
                     if not row["registered"]:
                         flags.append("unregistered")
-                    if not row.get("git"):
+                    if row.get("group"):
+                        flags.append(f"group of {len(ws.repositories(paths.workspaces_root() / row['name']))} repositories")
+                    elif not row.get("git"):
                         flags.append("no git")
                     elif not row.get("remotes"):
                         flags.append("no remote")
@@ -176,6 +185,25 @@ def main(args: list[str]) -> int:
                 raise ConfigError(f"{folder.name} is already registered")
             ws.write_project(folder, project_data(opts.slug, opts), config["user"])
             print(f"Registered {folder.name}.")
+            return 0
+
+        if opts.action == "group":
+            data = ws.load_project(folder)
+            members = ws.repositories(folder)
+            if opts.undo:
+                if not (opts.remote_why or "").strip():
+                    raise ConfigError("--undo needs --remote-why: the folder itself has no Git remote")
+                data.pop("group", None)
+                data.update(remote_required=False, remote_why=opts.remote_why)
+            elif (folder / ".git").exists():
+                raise ConfigError(f"{folder.name} is a repository itself, so it is checked as one")
+            elif not members:
+                raise ConfigError(f"{folder} holds no repository")
+            else:
+                data.update(group=True, remote_required=True, remote_why=None)
+            ws.write_project(folder, data, config["user"])
+            print(f"{folder.name} is no longer a group." if opts.undo else
+                  f"{folder.name} is a group of {len(members)} repositories: {', '.join(m.name for m in members)}.")
             return 0
 
         if opts.action == "remote":

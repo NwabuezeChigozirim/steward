@@ -261,7 +261,8 @@ class ProgramsTest(BootstrapCase):
             harness.install(self.vendor(name))
 
     def test_an_installer_that_leaves_no_command_is_a_failure(self):
-        with self.assertRaisesRegex(ConfigError, "not in the usual places"):
+        with mock.patch.object(harness.commandpath, "SYSTEM_PATH", f"{self.bin}:/usr/bin:/bin"), \
+                self.assertRaisesRegex(ConfigError, "not in the usual places"):
             self.install("claude-code", "exit 0")
         with self.assertRaisesRegex(ConfigError, "exited 7: no disk"):
             self.install("claude-code", "echo no disk >&2; exit 7")

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # @check    access-firewall
-# @summary  The firewall is on, SSH is rate-limited, and fail2ban and login watching run
+# @summary  The firewall is on, guessing at SSH is stopped, and logins are watched
 #
-# UFW must be active with a LIMIT rule for SSH; when fail2ban is enabled in
+# UFW must be active. SSH needs a LIMIT rule, unless it takes keys only and
+# fail2ban bans repeated failures; when fail2ban is enabled in
 # config/access.json its sshd jail must be running; the login-source timer must
 # be active. Needs root.
 import os
@@ -26,7 +27,7 @@ status = subprocess.run(["ufw", "status"], capture_output=True, text=True).stdou
 if "Status: active" not in status:
     failed = True
     finding("ufw", "the firewall is not active", 'Ask the operator; enabling it is a firewall change')
-elif not access.ufw_ssh_limited(status):
+elif access.ssh_limit_needed(config) and not access.ufw_ssh_limited(status):
     failed = True
     finding("ufw", "SSH is allowed without a rate limit",
             'Ask the operator, then: steward firewall limit 22/tcp --reason "SSH brute force" --operator-approved "..."')

@@ -39,6 +39,14 @@ class InstallAndAddTest(SecretsCase):
         self.assertEqual(self.index(), [])
         self.assertEqual(self.doctor()[1]["status"], "pass")
 
+    def test_an_agents_login_folder_is_known(self):
+        (self.home / "logins").mkdir(mode=0o700)
+        self.assertEqual(self.doctor()[1]["status"], "fail")
+        added = self.secret("add", "logins", "--kind", "agent-login", "--location", "logins", "--recovery",
+                            "Log the agent in again", "--used-by", "codex")
+        self.assertEqual(added.returncode, 0, added.stderr)
+        self.assertEqual(self.doctor()[1]["status"], "pass")
+
     def test_generate_never_prints_the_value(self):
         result = self.secret("add", "api-token", "--kind", "file", "--location", "api.token", "--recovery",
                              "Password manager: API token", "--used-by", "deploy", "--generate", "--length", "48")

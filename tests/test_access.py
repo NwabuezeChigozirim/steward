@@ -4,6 +4,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from helpers import ROOT, Machine
 
@@ -84,6 +85,13 @@ class LogicTest(EnvCase):
         self.assertTrue(access.ufw_ssh_limited("22/tcp                     LIMIT       Anywhere"))
         self.assertTrue(access.ufw_ssh_limited("OpenSSH (v6)               LIMIT       Anywhere (v6)"))
         self.assertFalse(access.ufw_ssh_limited("OpenSSH                    ALLOW       Anywhere"))
+
+    def test_the_limit_is_needed_while_anything_can_be_guessed(self):
+        keys = {"passwordauthentication": "no", "kbdinteractiveauthentication": "no"}
+        for effective, fail2ban, needed in ((keys, True, False), (keys, False, True), ({}, True, True),
+                                            ({**keys, "passwordauthentication": "yes"}, True, True)):
+            with mock.patch.object(access, "sshd_effective", return_value=effective):
+                self.assertEqual(access.ssh_limit_needed({"fail2ban": fail2ban}), needed)
 
     def test_logins(self):
         logins = access.parse_logins(JOURNAL)
