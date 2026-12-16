@@ -21,7 +21,8 @@ def hooks(context: Context) -> dict:
         if matcher:
             group = {"matcher": matcher, **group}
         result[event] = [group]
-    return {"hooks": result}
+    # Claude Code otherwise tells its agent to sign commits and pull requests, which the attribution guard then blocks.
+    return {"hooks": result, "attribution": {"commit": "", "pr": "", "sessionUrl": False}}
 
 
 def command_file(command: dict) -> str:

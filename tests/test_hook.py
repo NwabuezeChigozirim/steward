@@ -6,7 +6,7 @@ import unittest
 
 from helpers import ROOT, Machine
 
-from steward import guards, hookio
+from steward import gitpolicy, guards, hookio
 from steward.redact import redact
 
 HOOK = ROOT / "bin" / "steward-hook"
@@ -170,8 +170,12 @@ class OtherEventsTest(HookCase):
                                              "error_message": "Hook blocked with message: no"})
         self.hook("cursor", "after-tool", {"tool_name": "Shell", "tool_input": {"command": "false"},
                                             "tool_output": "{\"output\":\"\",\"exitCode\":1}"})
+        self.hook("grok", "after-tool", {"tool_name": "run_terminal_command", "tool_input": {"command": "false"},
+                                          "toolResult": {"type": "Bash", "exit_code": 1}})
+        self.hook("grok", "after-tool", {"tool_name": "run_terminal_command", "tool_input": {"command": "true"},
+                                          "toolResult": {"type": "Bash", "exit_code": 0}})
         summaries = [(e["kind"], e["agent"]) for e in self.events()]
-        self.assertEqual(summaries, [("tool-failed", "claude-code"), ("tool-failed", "cursor")])
+        self.assertEqual(summaries, [("tool-failed", "claude-code"), ("tool-failed", "cursor"), ("tool-failed", "grok")])
 
     def test_answers_and_kept_decisions(self):
         answered = dict(GOOD_QUESTION, answers={"Which format?": "JSON (Recommended)"})
@@ -232,6 +236,50 @@ class GuardUnitTest(unittest.TestCase):
                         "cat .env.example", "ls ~/.ssh", "docker compose config --no-interpolate"):
             self.assertFalse(self.decide("secret-output", allowed), allowed)
 
+    def test_secret_output_reads_the_line_like_a_shell(self):
+        for blocked in ("sed -n '1,20p' .env", "awk '{print}' .env", "cat < .env", 'bash -c "cat .env"', "echo $(cat .env)",
+                        "sudo cat app/.env | head -2", "steward run -- cat .env", "printenv GITHUB_TOKEN",
+                        "docker exec -it web sh -c 'cat .env'", "docker inspect -f '{{json .Config.Env}}' web",
+                        "docker compose -f a.yml config", f"cd {self.machine.state}/secrets && head -c 9 login"):
+            self.assertTrue(self.decide("secret-output", blocked), blocked)
+        for allowed in ("ls -a | grep -E '^\\.env'", "grep -rn 'process\\.env' apps", "cat .env | cut -d= -f1",
+                        "cut -d= -f1 .env", "grep -oE '^[A-Z_]+=' .env", "env | cut -d= -f1", "grep -c TOKEN .env",
+                        "TOKEN=$(cat api.token) && curl -H @- x", "docker login --password-stdin < api.token",
+                        "PW=$(docker inspect --format '{{json .Config.Env}}' db)", "docker exec web printenv NODE_ENV",
+                        "cat > notes.md <<'EOF'\ncat .env\nEOF", "python3 - <<'EOF'\nprint('cat .env')\nEOF"):
+            self.assertFalse(self.decide("secret-output", allowed), allowed)
+
+    def test_every_tool_that_runs_or_reads_is_covered(self):
+        for agent, tool, tool_input in (
+                ("claude-code", "Monitor", {"command": "cat .env"}), ("grok", "monitor", {"command": "cat .env"}),
+                ("claude-code", "Read", {"file_path": "/srv/app/.env"}), ("grok", "read_file", {"target_file": "/srv/app/.env"}),
+                ("claude-code", "Grep", {"pattern": "x", "path": "/srv/app/.env", "output_mode": "content"}),
+                ("claude-code", "mcp__terminal__run_in_terminal", {"command": "cat .env"})):
+            event = hookio.parse(agent, "before-tool", json.dumps({"tool_name": tool, "tool_input": tool_input}))
+            self.assertTrue(guards.evaluate(event, [self.loaded["secret-output"]])[0], tool)
+        self.assertFalse(self.decide("secret-output", "", tool="Read", tool_input={"file_path": "/srv/app/main.py"}))
+        options = {"questions": [{"title": "Which?", "options": ["A", "B"]}]}
+        self.assertTrue(self.decide("decision-format", "", tool="request_user_input_async", tool_input=options))
+        self.assertFalse(self.decide("decision-format", "", tool="request_user_input_async",
+                                     tool_input={"questions": [{"title": "What did you mean?"}]}))
+
+    def test_git_bypass(self):
+        hooks = gitpolicy.hooks_dir()
+        for blocked in ("git -C /srv/app push --no-verify", "git -C /srv/app config core.hooksPath /dev/null",
+                        "git config --unset core.hooksPath", "git -c core.hooksPath=/dev/null commit -m x",
+                        "GIT_CONFIG_SYSTEM=/dev/null git commit -m x", "export GIT_CONFIG_NOSYSTEM=1 && git commit -m x",
+                        f"rm -rf {hooks}", f"echo x > {hooks}/pre-push", "bash -c 'git push --no-verify'"):
+            self.assertTrue(self.decide("git-bypass", blocked), blocked)
+        for allowed in (f"ls -la {hooks} 2>&1", "git config --system --list --name-only", "git config core.hooksPath",
+                        "cp /etc/gitconfig /tmp/copy", "git -C /srv/app status", "echo 'git push --no-verify'"):
+            self.assertFalse(self.decide("git-bypass", allowed), allowed)
+
+    def test_attribution_sees_global_options_and_grouped_flags(self):
+        for blocked in ("git -C /srv/app commit --no-verify -m x", "git commit -anm x"):
+            self.assertTrue(self.decide("attribution", blocked), blocked)
+        for allowed in ("git commit -mnew", "git commit -am note", "git merge -n topic"):
+            self.assertFalse(self.decide("attribution", allowed), allowed)
+
     def test_attribution(self):
         self.assertTrue(self.decide("attribution", 'git commit -m "x\n\nCo-Authored-By: Claude <bot@example.com>"'))
         self.assertTrue(self.decide("attribution", 'gh pr create --body "🤖 Generated with [Claude Code](https://x)"'))
@@ -241,7 +289,8 @@ class GuardUnitTest(unittest.TestCase):
 
     def test_public_port(self):
         for blocked in ("docker run -p 8080:80 nginx", "docker run -p80 nginx", "docker run -P nginx",
-                        "docker run --network host nginx", "docker run --publish=0.0.0.0:9000:9000 x"):
+                        "docker run --network host nginx", "docker run --publish=0.0.0.0:9000:9000 x",
+                        "docker run --net=host nginx", "docker run -dp 8080:80 nginx", "bash -c 'docker run -p 80:80 x'"):
             self.assertTrue(self.decide("public-port", blocked), blocked)
         self.assertFalse(self.decide("public-port", "docker run -p 127.0.0.1:8080:80 nginx"))
         self.machine.config("exposure", '{"public": [{"proto": "tcp", "port": 8443, "why": "test"}]}')
@@ -258,6 +307,20 @@ class GuardUnitTest(unittest.TestCase):
                         "pg_restore -d app dump"):
             self.assertFalse(self.decide("destructive", allowed), allowed)
 
+    def test_destructive_follows_folders_and_wrappers(self):
+        project = self.machine.workspaces / "alpha"
+        project.mkdir()
+        root = self.machine.workspaces
+        for blocked in (f"cd {root} && rm -rf alpha", f"rm -rf {project}/*", f"rm -rf {project}/.git",
+                        f"find {project} -delete", f"git -C {project} clean -fdx", "docker compose -f a.yml down -v",
+                        "xargs -a list docker volume rm", "git push --force origin main", "git push origin +main",
+                        f"bash -c 'rm -rf {project}'", f"timeout 60 rm -rf {project}"):
+            self.assertTrue(self.decide("destructive", blocked), blocked)
+        for allowed in (f"find {project} -name '*.pyc' -delete", f"git -C {project} clean -ndx", "docker compose down",
+                        "git push --force-with-lease origin topic", "git push -f origin topic", "rm -rf *",
+                        f"cat > note.txt <<'EOF'\nrm -rf {project}\nEOF", f"docker exec web rm -rf {project}"):
+            self.assertFalse(self.decide("destructive", allowed), allowed)
+
     def test_self_merge(self):
         self.assertTrue(self.decide("self-merge", "gh pr merge 3", cwd=str(self.machine.etc)))
         self.assertFalse(self.decide("self-merge", "gh pr merge 3", cwd="/tmp"))
@@ -269,6 +332,8 @@ class GuardUnitTest(unittest.TestCase):
         self.assertTrue(self.decide("todo-files", "", tool="apply_patch", tool_input={
             "command": "*** Begin Patch\n*** Update File: a/.steward/todo/T-1.json\n*** End Patch"}))
         self.assertFalse(self.decide("todo-files", "cat alpha/.steward/todo/T-20261123-abcd.json"))
+        self.assertFalse(self.decide("todo-files", "grep -rn title alpha/.steward/todo 2>/dev/null"))
+        self.assertTrue(self.decide("todo-files", "echo x > alpha/.steward/todo/T-20261123-abcd.json"))
         self.assertFalse(self.decide("todo-files", "steward todo done T-20261123-abcd"))
 
 
