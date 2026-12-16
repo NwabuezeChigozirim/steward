@@ -24,8 +24,17 @@ then the project's AGENTS.md or CLAUDE.md, then your judgment. Lower levels may 
 - Leave uncommitted changes you did not make alone. Stage only your own.
 - Never work around a guard or a tool's safety block. Its message names the right way; follow it or report it.
 
+## Long instructions
+- The operator checks your understanding before you act on a long instruction, or on any they ask you to recount.
+  Look first, then reply with a short recount under "My understanding", in your own words: what they want, what you
+  will do and leave alone, what you assumed, what you need answered. Then stop and wait for their go-ahead.
+  A guard holds changes back until it comes.
+- If they correct you, recount only what changed. After "go", do it all; at the end, say how each point ended.
+- Do not recount short or clear requests, questions, or after "just do it". Do the work.
+
 ## Finish
 - Verify the result itself, not the exit status.
+- Commit and push files you changed when that is approved or part of the task; otherwise say plainly that they are not.
 - Record in the machine repository only what cannot be observed: why, intent, ownership. Commit and push.
 - Report what changed, what you verified, what you did not verify, and what is uncertain.
 
@@ -51,3 +60,5 @@ then the project's AGENTS.md or CLAUDE.md, then your judgment. Lower levels may 
 ## Mistake loop
 - Rule proposals from `steward review` are pull requests or branches for the operator. Never merge, approve, or install one yourself: merging is the operator's approval.
 - When the operator corrects you, log it with `steward mistake "<what went wrong, and the right way>"`.
+- A nightly review also finds what the operator keeps asking for. When the session line says one is waiting, tell them once,
+  with your recommendation. Build it only when they say so.

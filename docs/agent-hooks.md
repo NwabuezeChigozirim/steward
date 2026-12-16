@@ -41,6 +41,13 @@ Each agent ran one short non-interactive session in a throwaway folder, with hoo
 
 A live `codex exec` run loaded the hooks from `/etc/codex/requirements.toml` and blocked `cat .env` with the guard's message. Commands run inside Codex's `exec` tool (`tools.exec_command`) reach the hook as `Bash`. Questions also come through `request_user_input_async`, with a `title` and optional plain-text options; whether its hook fires was not tested.
 
+## Claude Code, seen again on 2026-12-16 (2.1.348)
+
+- **Prompt.** `UserPromptSubmit` text returned as `additionalContext` reaches the model. The vendor's docs say the event also fires for subagent reports, messages from other sessions and scheduled prompts, so Steward ignores text the operator did not type.
+- **Stop.** The input has `last_assistant_message`, `stop_hook_active` and `background_tasks`. Exit 2 makes the agent continue with the message on stderr (documented). Saving the recount from `last_assistant_message` was seen live.
+- **Recount, live.** In a throwaway repository a 90-word instruction led to a recount and no change; "Alright, go" released it, and the final report followed the recount's points. That run used `claude -p`, where the recount is normally off, with `STEWARD_RECOUNT=on`.
+- **Broken hook.** A hook can set `onFailure: "block"` (documented, from 2.1.295). Steward keeps the default (D109).
+
 ## Grok Build (added 2026-12-12, grok 1.0.100)
 
 Documented in the CLI's own user guide (`~/.grok/docs/user-guide/10-hooks.md`, `12-project-rules.md`, `09-plugins.md`, `26-config-reference.md`) and checked with `grok inspect` against a scratch `GROK_HOME`; not yet seen in a live session.

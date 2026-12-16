@@ -8,7 +8,7 @@ import re
 from dataclasses import dataclass, field
 
 AGENTS = ("claude-code", "codex", "cursor", "grok")
-EVENTS = ("session-start", "prompt", "before-tool", "after-tool", "tool-failed", "session-end")
+EVENTS = ("session-start", "prompt", "before-tool", "after-tool", "tool-failed", "stop", "session-end")
 
 SHELL_TOOLS = {"Bash", "Shell", "exec_command", "shell", "run_terminal_command", "Monitor", "monitor"}
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "apply_patch", "Delete", "StrReplace",

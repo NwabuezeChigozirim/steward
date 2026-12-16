@@ -155,6 +155,7 @@ class RenderTest(EnvironmentCase):
         self.assertEqual(claude["PreToolUse"][0]["matcher"], "*")
         self.assertTrue(claude["PreToolUse"][0]["hooks"][0]["command"].endswith("hook --agent claude-code before-tool"))
         self.assertNotIn("matcher", claude["SessionStart"][0])
+        self.assertTrue(claude["Stop"][0]["hooks"][0]["command"].endswith("hook --agent claude-code stop"))
         codex = tomllib.loads(targets["/etc/codex/requirements.toml"].content)
         self.assertEqual(codex["features"], {"hooks": True})
         self.assertEqual(set(codex["hooks"]), {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "SessionEnd"})
