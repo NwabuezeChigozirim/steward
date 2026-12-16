@@ -17,7 +17,7 @@ from steward.bootstrap import answers, capabilities, common, harness, hosting, p
 from steward.config import ConfigError
 
 GIVEN = {"name": "lab", "operator_name": "Operator", "operator_email": "operator@example.com",
-         "agents": ["claude-code", "grok"], "capabilities": ["health"], "settings_backup": False}
+         "agents": ["claude-code", "grok"], "capabilities": ["health"], "settings_backup": False, "secure_access": False}
 GIB = 1024 ** 3
 
 
@@ -99,7 +99,7 @@ class AnswersTest(BootstrapCase):
     def test_questions_on_a_rebuild_ask_only_for_the_repository(self):
         data = self.ask("y", "someone/settings", "lab", "")
         self.assertTrue(data["restore"] and data["settings_backup"])
-        self.assertEqual((data["settings_repo"], data["agents"], data["capabilities"]), ("someone/settings", [], []))
+        self.assertEqual((data["settings_repo"], data["agents"], data["capabilities"]), ("someone/settings", [], ["exposure", "access"]))
 
     def test_defaults_on_a_server_already_set_up_are_what_it_has(self):
         self.set_up_settings()
@@ -108,6 +108,10 @@ class AnswersTest(BootstrapCase):
         data = answers.current()
         self.assertEqual((data["name"], data["capabilities"], data["agents"]), ("old-box", ["exposure"], ["codex"]))
         self.assertEqual(data["operator_email"], "operator@example.com")
+        self.assertEqual((data["secure_access"], data["settings_backup"]), (False, False))
+
+    def test_protecting_access_brings_the_capability_that_keeps_it(self):
+        self.assertEqual(self.config(secure_access=True)["capabilities"], ["exposure", "health", "access"])
 
     def test_settings_from_the_older_bootstrap_are_not_run_silently(self):
         common.write_json(answers.path(), {k: GIVEN[k] for k in ("name", "operator_name", "operator_email")})

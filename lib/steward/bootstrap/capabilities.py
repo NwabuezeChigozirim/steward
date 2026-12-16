@@ -8,7 +8,7 @@ import tempfile
 from pathlib import Path
 
 from steward import backups as bk
-from steward import commandpath, live, machine, paths, tools
+from steward import commandpath, install, live, machine, paths, tools
 from steward import resources as res
 from steward.bootstrap import answers, system
 from steward.bootstrap.common import APPROVAL, fill, log, read_json, run, say, steward, write_json
@@ -21,8 +21,10 @@ SSH = {"proto": "tcp", "port": 22, "why": "SSH: the operator's way in to this se
 
 def ready(name: str) -> bool:
     """Listed, and installed on this server. Restored settings list capabilities that were never installed here."""
-    known = machine.set_up()
-    return name in paths.enabled_capabilities() and known is not None and name in known
+    listed, known = paths.enabled_capabilities(), machine.set_up()
+    if known is None and install.live():  # set up before this was recorded
+        known = listed
+    return name in listed and name in (known or [])
 
 
 def enable(name: str, *extra: str) -> None:

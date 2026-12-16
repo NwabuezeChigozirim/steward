@@ -12,6 +12,7 @@ from typing import Callable
 
 from steward import agents, machine, paths
 from steward import platform as pf
+from steward.bootstrap import common
 from steward.bootstrap.common import read_json, state, write_json
 from steward.config import ConfigError
 
@@ -88,6 +89,8 @@ def validated(values: dict) -> dict:
         data[key] = list(dict.fromkeys(names))
     if not data["agents"] and not data["restore"]:
         raise ConfigError("choose at least one agent")
+    if data["secure_access"] and "access" not in data["capabilities"]:
+        data["capabilities"].append("access")  # it keeps SSH, the firewall and the list of keys in order
     data["capabilities"] = with_needs(data["capabilities"])
     if data["domain"] is not None:
         data["domain"] = pf.hostname(data["domain"], "the domain")
@@ -145,12 +148,16 @@ def has(config: dict, name: str) -> bool:
 def current() -> dict:
     """Defaults for the questions: earlier answers, then what the machine has."""
     data = dict(DEFAULTS)
-    if path().is_file():
-        data.update({k: v for k, v in read_json(path()).items() if k in DEFAULTS and v is not None})
+    answered = read_json(path())
+    data.update({k: v for k, v in answered.items() if k in DEFAULTS and v is not None})
     if (paths.machine_root() / "machine.json").is_file():
         data["name"] = read_json(paths.machine_root() / "machine.json").get("name") or data["name"]
         data["capabilities"] = paths.enabled_capabilities() or data["capabilities"]
         data["restore"] = False
+        if "secure_access" not in answered:
+            data["secure_access"] = "access" in data["capabilities"]
+        if "settings_backup" not in answered:
+            data["settings_backup"] = bool(common.git("remote", check=False).stdout.strip())
         data["domain"] = data["domain"] or known_domain()
     identity = read_json(paths.config_file("identity"))
     data["operator_name"] = identity.get("name") or data["operator_name"]
