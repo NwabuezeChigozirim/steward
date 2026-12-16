@@ -1,0 +1,16 @@
+{
+  "id": "T-20261216-rp4h",
+  "title": "Phone helper app that switches wireless debugging back on after a phone restart (only when asked)",
+  "scope": "project:steward",
+  "status": "open",
+  "added": "2026-12-16",
+  "added_by": "claude-code",
+  "remind": null,
+  "closed": null,
+  "notes": [
+    {
+      "date": "2026-12-16",
+      "text": "Considered 2026-12-16 for the phone capability. The operator will ask for it if switching it on by hand after a restart becomes a nuisance. Research found KeepADB (AGPL, 4 months old, location access); writing our own small one was recommended."
+    }
+  ]
+}

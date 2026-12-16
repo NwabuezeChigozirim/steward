@@ -298,6 +298,7 @@ Nothing moves in this revision. After the operator answers section 9, each capab
 | `resource-limits` | Move to the optional catalog | Ceilings are per machine (D62–D65). `container-limits` and `unbounded-job` move with it. The core policy keeps the one-line rule, so principle 11 is written until the capability is enabled |
 | `secrets` | Keep built in | Principle 14 and D49–D51 are one surface. Fold the index, the home, the commands, and `secrets-index` into the core. The index stores no values. D52 stays deferred |
 | `toolbox` (D106) | In the optional catalog | One shared image of everyday agent tools, run in throwaway containers. Needs `workspaces` |
+| `phone` (D116) | In the optional catalog | A debugging link to the operator's Android phone over Tailscale |
 | `reverse-engineering` (D107) | In the optional catalog | REA, Ghidra, JADX and Apktool in the toolbox, REA's skill and MCP server for every agent |
 | `tools` | Move to the optional catalog | The registry, pinned installs, and the package list (D79–D82) are optional. The reserved tool home stays |
 | `traefik` | Move to the optional catalog | It fills the ingress slot |

@@ -1,0 +1,7 @@
+{
+  "_note": "The operator's Android phone, reached over a private Tailscale link for wireless debugging (D116).",
+  "name": "phone",
+  "summary": "Keep a debugging link to the operator's Android phone over Tailscale, and reconnect by itself",
+  "requires": [],
+  "settings": ["phone"]
+}

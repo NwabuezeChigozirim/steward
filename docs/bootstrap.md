@@ -80,4 +80,4 @@ It names the step and the reason. The details are in `/var/lib/steward/bootstrap
 
 - It expects SSH on port 22 and refuses to change access on another port.
 - Backups stay on the same server until you choose a second place for them.
-- It does not set up Tailscale or any other private network.
+- The only private network it sets up is the phone link's own (`phone`); signing in to Tailscale and pairing stay with you.

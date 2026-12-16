@@ -89,7 +89,7 @@ class AnswersTest(BootstrapCase):
             return answers.ask(lambda _question: next(replies))
 
     def test_questions_on_a_new_server(self):
-        data = self.ask("n", "lab", "Operator", "wrong", "operator@example.com", "1,3", "", "y", "example.com", "n", "n",
+        data = self.ask("n", "lab", "Operator", "wrong", "operator@example.com", "1,3", "", "y", "example.com", "n", "n", "n",
                         "", "n")
         self.assertEqual(data["agents"], ["claude-code", "grok"])
         self.assertTrue({"coolify", "authelia", "backups", "toolbox"} <= set(data["capabilities"]))

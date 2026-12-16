@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+# @command  phone
+# @summary  Keep the debugging link to the operator's phone, pair it, and read its health
+# @writes   yes
+# @risk     medium
+#
+# Usage: steward phone status [--json]
+#        steward phone signin
+#        steward phone pair <port> <code>
+#        steward phone connect
+#        steward phone info [--json]
+#        steward phone pause|resume
+#        steward phone watch       (the service that reconnects)
+#
+# signin joins this server's link to the operator's Tailscale network and
+# prints the address to approve it. pair needs the port and six-digit code from
+# the phone's Wireless debugging > Pair device with pairing code. connect tries
+# now instead of waiting for the watcher. info reads battery, storage and
+# version. pause disconnects, closes the fixed port on the phone and stays off
+# until resume.
+import json
+import sys
+import time
+
+from steward import EXIT_FAILED, EXIT_USAGE, events, phone
+from steward.config import ConfigError
+
+USAGE = "usage: steward phone status | signin | pair <port> <code> | connect | info | pause | resume"
+
+
+def ago(then: float | None) -> str:
+    if not then:
+        return "never"
+    minutes = int((time.time() - then) / 60)
+    return "just now" if minutes < 1 else f"{minutes} min ago" if minutes < 120 else f"{minutes // 60} h ago"
+
+
+def show(link: dict) -> None:
+    detail = f" ({link['detail']})" if link.get("detail") else ""
+    print(f"  phone: {phone.SAYS[link['state']]}{detail}")
+    if link["state"] in phone.FIX:
+        print(f"  next:  {phone.FIX[link['state']]}")
+
+
+def watch(config: dict) -> None:
+    watcher = phone.Watcher(config)
+    while True:
+        watcher.step(time.time())
+        time.sleep(20)
+
+
+def main(args: list[str]) -> int:
+    as_json = "--json" in args
+    words = [a for a in args if a != "--json"]
+    action = words[0] if words else ""
+    if action not in ("status", "signin", "pair", "connect", "info", "pause", "resume", "watch") \
+            or len(words) != (3 if action == "pair" else 1) or (action == "pair" and not words[1].isdigit()):
+        print(f"steward phone: {USAGE}", file=sys.stderr)
+        return EXIT_USAGE
+    try:
+        config = phone.settings()
+        flag = phone.state_dir() / "paused"
+        if action == "watch":
+            watch(config)
+        elif action == "status":
+            link = phone.last() or {"state": "down"}
+            if as_json:
+                print(json.dumps(link, indent=2))
+            else:
+                show(link)
+                print(f"  last connected: {ago(link.get('last_online'))}; checked {ago(link.get('checked'))}")
+        elif action == "signin":
+            url = phone.signin()
+            print("Already signed in to Tailscale." if url is None else
+                  f"Ask the operator to open this and approve 'steward-phone':\n\n  {url}\n\nThen, in Tailscale's admin "
+                  "page under Machines, choose 'Disable key expiry' for steward-phone and for the phone.")
+        elif action == "pair":
+            phone.pair(config, int(words[1]), words[2])
+            print("  paired")
+            link = phone.save(phone.reconnect(config))
+            show(link)
+            if link["state"] == "online" and not phone.keep_allowed(link["serial"]):
+                print("  the phone kept its 7-day limit: it forgets this server after 7 days without a connection")
+        elif action == "connect":
+            link = phone.save(phone.reconnect(config))
+            show(link)
+            return 0 if link["state"] == "online" else EXIT_FAILED
+        elif action == "info":
+            link = phone.last()
+            if not phone.still_online(link):
+                link = phone.save(phone.reconnect(config))
+            if link["state"] != "online":
+                show(link)
+                return EXIT_FAILED
+            facts = phone.info(link["serial"])
+            if as_json:
+                print(json.dumps(facts, indent=2))
+            else:
+                print(f"  {facts['model']}, Android {facts['android']}, security update {facts['patch']}")
+                print(f"  battery {facts['battery']}%{' (charging)' if facts['charging'] else ''}, "
+                      f"{facts['temperature']} °C; {facts['storage_free_gb']} GB free")
+                if phone.old_patch(facts["patch"]):
+                    print("  ! this update is too old: Android let others in without pairing before May 2026. "
+                          "Update the phone, or run steward phone pause")
+        elif action == "pause":
+            link = phone.last()
+            flag.parent.mkdir(parents=True, exist_ok=True)
+            flag.touch()
+            if phone.still_online(link):
+                phone.inside("adb", "-s", link["serial"], "usb")  # closes the fixed port on the phone
+            phone.inside("adb", "disconnect")
+            phone.save(phone.Link("paused"))
+            events.record_anywhere("manual", "phone", "phone link paused")
+            print("Paused: disconnected, and it stays off until steward phone resume. Android may keep wireless "
+                  "debugging on; switch it off on the phone to close that too.")
+        elif action == "resume":
+            flag.unlink(missing_ok=True)
+            link = phone.save(phone.reconnect(config))
+            show(link)
+    except (ConfigError, OSError) as error:
+        print(f"steward phone: {error}", file=sys.stderr)
+        return EXIT_FAILED
+    return 0
+
+
+sys.exit(main(sys.argv[1:]))
