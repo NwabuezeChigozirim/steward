@@ -1,0 +1,19 @@
+#!/usr/bin/env python3
+# @check    commands-found
+# @summary  Every installed command works in a new terminal and in scripts
+#
+# Starts a new login terminal and a plain script from an empty environment and
+# asks each for steward, every wired agent's command, and every command an
+# installer put in the administrator's home. Needs root to act as that account.
+import os
+import sys
+
+from steward import commandpath
+from steward.checks import finding, skip
+
+if os.geteuid() != 0:
+    skip("a new administrator terminal needs root")
+found = commandpath.problems()
+for name, problem in found:
+    finding(name, problem, "Run: steward path fix")
+sys.exit(1 if found else 0)

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Install toolbox: build the shared image and its shims (D106). Usage: install [--dry-run]
 
-Runs the toolbox command file directly: steward does not know the command until the capability is enabled,
-and enabling runs this install first."""
+Runs the toolbox command file directly, so it also works by hand before machine.json lists the capability."""
 import os
 import subprocess
 import sys

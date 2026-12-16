@@ -2,7 +2,7 @@
 """Install reverse-engineering: rebuild the toolbox so it holds REA, Ghidra, JADX and Apktool (D107).
 The skill and MCP server reach every agent through steward apply. Usage: install [--dry-run]
 
-machine.json lists this capability only after this install succeeds, so the build names it with --with."""
+The build names the capability with --with, so it also works when run by hand before machine.json lists it."""
 import os
 import subprocess
 import sys

@@ -169,6 +169,13 @@ def docker_user_rules(interface: str, public: list[tuple[str, int]]) -> list[lis
     return rules
 
 
+def only_keys_offered(refusal: str) -> bool:
+    """Read the methods SSH names when it refuses a login, as in: Permission denied (publickey,password)."""
+    match = re.search(r"Permission denied \(([^)]*)\)", refusal)
+    methods = match.group(1).split(",") if match else []
+    return "publickey" in methods and not {"password", "keyboard-interactive"} & set(methods)
+
+
 def ufw_ssh_limited(status: str) -> bool:
     return any(re.match(r"^(22(/tcp)?|OpenSSH)\s+(\(v6\)\s+)?LIMIT", line.strip()) for line in status.splitlines())
 

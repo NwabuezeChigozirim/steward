@@ -278,6 +278,8 @@ def fetch_script(url: str = INSTALL_URL) -> bytes:
 def installer_env(base: dict[str, str] | None = None) -> dict[str, str]:
     env = dict(os.environ if base is None else base)
     env["AUTOUPDATE"] = "false"
+    # Coolify logs in to its own server as $USER, which is empty outside a login session.
+    env["USER"] = env["LOGNAME"] = "root"
     return env
 
 
@@ -325,11 +327,16 @@ def _token_expiry_from_db(config: dict) -> date | None:
         return None
 
 
-def _team_mcp_off(config: dict) -> bool:
+def _team_mcp_column(config: dict) -> str:
     column = _cell(config,
                    "select column_name from information_schema.columns "
                    "where table_schema = 'public' and table_name = 'teams' and column_name like '%mcp%'")
-    if not column or not re.fullmatch(r"[a-z_]+", column):
+    return column if column and re.fullmatch(r"[a-z_]+", column) else ""
+
+
+def _team_mcp_off(config: dict) -> bool:
+    column = _team_mcp_column(config)
+    if not column:
         return False
     count = _cell(config, f"select count(*) from teams where {column} is not true")
     return bool(count and count not in {"0", "f"})
@@ -412,6 +419,45 @@ def collect_state(config: dict, pin: str = "") -> dict:
     if not index_exists and state["token_file"]:
         state["token_indexed"] = False
     return state
+
+
+OVERRIDE = """# Written by Steward (D114). Coolify reads this file at every install and upgrade.
+# Its dashboard and live-update ports answer only on this server; people use the dashboard's own web address.
+services:
+  coolify:
+    ports: !override
+      - "127.0.0.1:${APP_PORT:-8000}:8080"
+      - "127.0.0.1:${REVERB_PORT:-${SOKETI_PORT:-6001}}:6001"
+      - "127.0.0.1:6002:6002"
+"""
+
+
+def override_file() -> Path:
+    return Path(os.environ.get("STEWARD_COOLIFY_SOURCE", "/data/coolify/source")) / "docker-compose.custom.yml"
+
+
+def keep_ports_private() -> bool:
+    """Put Coolify's own ports on loopback, in the file its upgrades keep. Returns True when it wrote the file.
+    A file someone else wrote is left alone unless it would publish nothing privately."""
+    path = override_file()
+    if path.is_file():
+        if "127.0.0.1:" in path.read_text(encoding="utf-8"):
+            return False
+        raise ConfigError(f"{path} has its own changes and does not keep Coolify's ports on 127.0.0.1; add these "
+                          f"lines to it, then run this again:\n{OVERRIDE}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(OVERRIDE, encoding="utf-8")
+    path.chmod(0o600)
+    return True
+
+
+def enable_api_and_mcp(config: dict) -> None:
+    """Turn on Coolify's API and MCP server. Both stay on loopback and need the operator's token."""
+    if _psql(config, "update instance_settings set is_api_enabled = true, is_mcp_server_enabled = true") is None:
+        raise ConfigError("could not turn on Coolify's API and MCP server")
+    column = _team_mcp_column(config)
+    if column and _psql(config, f"update teams set {column} = true") is None:
+        raise ConfigError("could not turn on MCP for the Coolify team")
 
 
 def write_platform(pin: str, verified: bool) -> dict:
@@ -611,6 +657,7 @@ def install(argv: list[str]) -> int:
         verified = bool(config.get("coolify_install_verified"))
         if state["running"] is None:
             script = store_script(fetch_script())
+            keep_ports_private()
             run_installer(script, pin)
             verified = True
         config = write_platform(pin, verified)

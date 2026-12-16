@@ -132,7 +132,10 @@ def run(plan: Plan, arm: Callable[[Path, int], str | None] | None = None,
         disarm()
         return restore(problem)
     steps.append("applied")
-    failures = plan.verify() if plan.verify else []
+    try:
+        failures = plan.verify() if plan.verify else []
+    except Exception as error:  # a check that breaks has not shown that the change is safe
+        failures = [f"the check itself failed ({type(error).__name__}: {str(error)[:200]})"]
     if failures:
         disarm()
         return restore("verification failed: " + "; ".join(failures))

@@ -39,7 +39,7 @@ for artifact in artifacts:
     elif state != "same":
         failed = True
         finding(artifact.target, f"{state}{': ' + detail if detail else ''} ({artifact.agent})",
-                "Run steward apply --check for details; steward apply installs it once installing is built")
+                "Run steward apply --check for details; steward apply --install puts it right")
 present = set(agents.detected())
 for name in agents.KNOWN_AGENTS:
     if name in config.agents:
@@ -53,7 +53,7 @@ for agent in config.agents:
     if not installed and "unreadable" not in where:
         failed = True
         finding(f"{agent} plugin", f"the steward plugin is not installed ({where})",
-                "Run steward apply --check for details; steward apply installs it once installing is built")
+                "Run steward apply --check for details; steward apply --install puts it right")
 if not failed and unknown:
     skip(f"{unknown} agent files can only be read as root")
 sys.exit(1 if failed else 0)

@@ -111,8 +111,9 @@ def registered_targets(entries: list[dict]) -> dict[str, str]:
 def unregistered_commands(entries: list[dict]) -> list[Path]:
     """Commands on the shared PATH directory that no registry entry claims."""
     claimed = set(registered_targets(entries))
-    directory = bin_dir()
-    return sorted(p for p in directory.iterdir() if p.name not in claimed) if directory.is_dir() else []
+    directory, shims = bin_dir(), str(tools_root() / "toolbox" / "bin") + "/"  # toolbox-image checks its shims
+    return sorted(p for p in directory.iterdir() if p.name not in claimed
+                  and not (p.is_symlink() and os.readlink(p).startswith(shims))) if directory.is_dir() else []
 
 
 def broken_entries(entries: list[dict]) -> list[tuple[str, str]]:
