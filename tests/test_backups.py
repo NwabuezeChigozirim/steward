@@ -118,6 +118,15 @@ class LooseTest(BackupCase):
         roots = [(home, 4), (self.machine.backups.parent, 1)]
         self.assertEqual([p.name for p in bk.loose_files(roots)], ["backup-2026.tar.gz", "old.sql.gz"])
 
+    def test_a_committed_file_is_code(self):
+        repo = self.machine.home / "app"
+        repo.mkdir()
+        for name in ("schema.sql", "stray.sql"):
+            (repo / name).write_text("x")
+        for args in (("init", "-q"), ("add", "schema.sql")):
+            subprocess.run(["git", "-C", str(repo), *args], check=True)
+        self.assertEqual([p.name for p in bk.loose_files([(self.machine.home, 4)])], ["stray.sql"])
+
     def test_move_needs_approval_and_a_listed_file(self):
         (self.machine.home / "old.sql").write_text("x")
         refused = self.machine.run("backup", "loose", "move", str(self.machine.home / "old.sql"), extra_env=self.env)

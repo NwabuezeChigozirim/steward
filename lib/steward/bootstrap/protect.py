@@ -89,7 +89,8 @@ def firewall_status() -> str:
 
 def firewall_done() -> bool:
     status = firewall_status()
-    return "Status: active" in status and access.ufw_ssh_limited(status)
+    return "Status: active" in status and (access.ufw_ssh_limited(status)
+                                           or not access.ssh_limit_needed(access.settings()))
 
 
 def docker_rules_done() -> bool:
@@ -125,14 +126,17 @@ def step(config: dict) -> None:
         say("SSH now takes keys only; a fresh key login was tried and works")
     if not firewall_done():
         turn_on_firewall()
-        say("the firewall is on; SSH answers, with a limit on repeated tries")
+        say("the firewall is on; SSH answers")
     sync_docker()
 
 
 def turn_on_firewall() -> None:
     before = firewall_status()
+    ssh_rule = ["ufw", "limit", f"{SSH_PORT}/tcp", "comment", "steward: SSH with a limit on repeated tries"] \
+        if access.ssh_limit_needed(access.settings()) else \
+        ["ufw", "allow", f"{SSH_PORT}/tcp", "comment", "steward: SSH takes keys only; fail2ban bans guessers"]
     apply = [["ufw", "default", "deny", "incoming"], ["ufw", "default", "allow", "outgoing"],
-             ["ufw", "limit", f"{SSH_PORT}/tcp", "comment", "steward: SSH with a limit on repeated tries"],
+             ssh_rule,
              ["ufw", "--force", "enable"]]
     undo = [["ufw", "--force", "disable"]] if "Status: active" not in before else []
 

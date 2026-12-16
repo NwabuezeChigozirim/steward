@@ -10,6 +10,8 @@ Each project has <workspace>/.steward/project.json:
 
     {"name": "shop", "purpose": "...", "status": "active", "owner": "operator",
      "remote_required": true, "remote_why": null}
+
+A folder that only holds several repositories also says "group": true; each repository in it is checked instead.
 """
 
 import json
@@ -57,9 +59,11 @@ def project_file(project: Path) -> Path:
 
 
 def validate_project(data: dict, folder: Path) -> list[str]:
-    if set(data) != PROJECT_KEYS:
-        return [f"keys must be exactly {', '.join(sorted(PROJECT_KEYS))}"]
+    if set(data) - {"group"} != PROJECT_KEYS:
+        return [f"keys must be exactly {', '.join(sorted(PROJECT_KEYS))}, and group when it applies"]
     problems = []
+    if not isinstance(data.get("group", False), bool):
+        problems.append("group must be true or false")
     if data["name"] != folder.name:
         problems.append(f"name must be the folder name '{folder.name}'")
     for key in ("purpose", "owner"):
@@ -167,22 +171,38 @@ def registry_problems(config: dict, now: float | None = None) -> list[tuple[str,
             continue
         if project["status"] != "active":
             continue
-        state = git_state(folder, now)
-        if not state["git"]:
-            problems.append((str(folder), "is an active project without Git",
-                             f"Put it under version control: git init in {folder}, then commit"))
+        if project.get("group"):
+            members = repositories(folder)
+            if not members:
+                problems.append((str(folder), "is registered as a group but holds no repository",
+                                 f"Undo it: steward project group {folder.name} --undo --remote-why \"...\""))
+            for member in members:
+                problems += repository_problems(member, project, config["stale_days"], now,
+                                                "Add a private remote to it")
             continue
-        if project["remote_required"] and not state["remotes"]:
-            problems.append((str(folder), "has no remote, so its only copy is on this machine",
-                             f"Add a private remote (steward project remote {folder.name}), or set remote_required "
-                             "false with a reason"))
-        stale = config["stale_days"]
-        if state["uncommitted_days"] is not None and state["uncommitted_days"] > stale:
-            problems.append((str(folder), f"has uncommitted work {int(state['uncommitted_days'])} days old",
-                             "Commit and push it, or ask the operator whether to drop it"))
-        if state["unpushed_days"] is not None and state["unpushed_days"] > stale:
-            problems.append((str(folder), f"has {state['unpushed']} commits not pushed for "
-                             f"{int(state['unpushed_days'])} days", "Push them"))
+        if not (folder / ".git").exists():
+            problems.append((str(folder), "is an active project without Git",
+                             f"Put it under version control: git init in {folder}, then commit. If it only holds "
+                             f"other repositories: steward project group {folder.name}"))
+            continue
+        problems += repository_problems(folder, project, config["stale_days"], now,
+                                        f"Add a private remote (steward project remote {folder.name})")
+    return problems
+
+
+def repository_problems(repo: Path, project: dict, stale: int, now: float | None, add: str,
+                        ) -> list[tuple[str, str, str]]:
+    state = git_state(repo, now)
+    problems = []
+    if project["remote_required"] and not state["remotes"]:
+        problems.append((str(repo), "has no remote, so its only copy is on this machine",
+                         f"{add}, or set remote_required false with a reason"))
+    if state["uncommitted_days"] is not None and state["uncommitted_days"] > stale:
+        problems.append((str(repo), f"has uncommitted work {int(state['uncommitted_days'])} days old",
+                         "Commit and push it, or ask the operator whether to drop it"))
+    if state["unpushed_days"] is not None and state["unpushed_days"] > stale:
+        problems.append((str(repo), f"has {state['unpushed']} commits not pushed for "
+                         f"{int(state['unpushed_days'])} days", "Push them"))
     return problems
 
 

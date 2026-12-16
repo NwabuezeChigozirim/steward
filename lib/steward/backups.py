@@ -298,6 +298,13 @@ def loose_roots() -> list[tuple[Path, int]]:
     return [(paths.admin_home(), 4), (paths.workspaces_root(), 3), (Path("/tmp"), 1), (Path("/srv"), 2)]
 
 
+def in_git(path: Path) -> bool:
+    """Committed to a repository: part of a project's code, which Git keeps (D91), not a stray dump."""
+    result = subprocess.run(["git", "-c", "safe.directory=*", "-C", str(path.parent), "ls-files", "--error-unmatch",
+                             "--", path.name], capture_output=True, timeout=30)
+    return result.returncode == 0
+
+
 def loose_files(roots: list[tuple[Path, int]] | None = None) -> list[Path]:
     home = paths.backups_root().resolve()
     found = []
@@ -314,6 +321,6 @@ def loose_files(roots: list[tuple[Path, int]] | None = None) -> list[Path]:
                 subdirectories[:] = []
                 continue
             for name in files:
-                if LOOSE_NAMES.search(name):
+                if LOOSE_NAMES.search(name) and not in_git(current / name):
                     found.append(current / name)
     return sorted(set(found))

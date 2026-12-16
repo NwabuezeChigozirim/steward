@@ -106,6 +106,26 @@ class RegistryTest(Case):
         self.git(folder, "commit", "-q", "-m", "require remote")
         self.assertIn("no remote", dict(self.problems())["shop"])
 
+    def test_a_group_is_checked_repository_by_repository(self):
+        folder = self.root / "suite"
+        folder.mkdir()
+        ws.write_project(folder, {"name": "suite", "purpose": "x", "status": "active", "owner": "o",
+                                  "remote_required": False, "remote_why": "none yet"}, self.user)
+        self.assertIn("holds no repository", self.project("group", "suite").stderr)
+        for name in ("api", "app"):
+            subprocess.run(["git", "init", "-q", str(folder / name)], check=True)
+        self.assertIn("without Git", dict(self.problems())["suite"])
+        marked = self.project("group", "suite")
+        self.assertIn("2 repositories: api, app", marked.stdout, marked.stderr)
+        self.assertEqual({n for n, p in self.problems() if "no remote" in p}, {"api", "app"})
+        self.assertNotIn("suite", dict(self.problems()))
+        self.git(folder / "api", "remote", "add", "origin", "elsewhere")
+        self.git(folder / "app", "remote", "add", "origin", "elsewhere")
+        self.assertEqual(self.problems(), [])
+        self.assertIn("group of 2 repositories", self.project("list").stdout)
+        self.assertEqual(self.project("group", "suite", "--undo", "--remote-why", "x").returncode, 0)
+        self.assertIn("without Git", dict(self.problems())["suite"])
+
     def test_stale_work(self):
         folder = self.new()
         remote = self.machine.home / "remote.git"

@@ -4,6 +4,7 @@
 #
 # Loose dumps hold data in the clear and are never thinned (D78). Each one is
 # moved into the backup home or deleted, one at a time, with the operator's OK.
+# A file committed to a Git repository is code, not a loose dump.
 import sys
 
 from steward import backups as bk

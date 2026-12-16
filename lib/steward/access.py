@@ -180,6 +180,17 @@ def ufw_ssh_limited(status: str) -> bool:
     return any(re.match(r"^(22(/tcp)?|OpenSSH)\s+(\(v6\)\s+)?LIMIT", line.strip()) for line in status.splitlines())
 
 
+def keys_only(effective: dict[str, str]) -> bool:
+    """Nothing can be guessed: the live SSH settings refuse every password."""
+    return all(effective.get(k) == "no" for k in ("passwordauthentication", "kbdinteractiveauthentication"))
+
+
+def ssh_limit_needed(config: dict) -> bool:
+    """UFW's limit blocks an address after 6 connections in 30 seconds, successful ones too, and editors and phone
+    apps open more than that. With keys only and fail2ban banning repeated failures it protects nothing (D115)."""
+    return not (config["fail2ban"] and keys_only(sshd_effective()))
+
+
 def parse_logins(journal: str) -> list[dict]:
     return [{"method": m.group(1), "user": m.group(2), "source": m.group(3)} for m in LOGIN.finditer(journal)]
 
