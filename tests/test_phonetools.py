@@ -123,9 +123,21 @@ class BuildTest(ToolsCase):
             apk.write_bytes(b"PK\x03\x04" + bytes([n]))
             os.utime(apk)
             stored = tl.store_apk(apk)
+            self.assertTrue(apk.exists(), "a file from elsewhere is copied, not moved")
             os.utime(stored, (1000 + n, 1000 + n))
         self.assertEqual(sorted(p.name.split("-", 1)[1] for p in tl.apk_dir().glob("*.apk")),
                          ["app2.apk", "app3.apk", "app4.apk"])
+        download = tl.apk_dir() / "expo-1234.apk"
+        download.write_bytes(b"PK\x03\x04")
+        tl.store_apk(download)
+        self.assertFalse(download.exists(), "our own download is moved, so a big build is not kept twice")
+
+
+class InstallTimeTest(unittest.TestCase):
+    def test_big_builds_get_time_to_arrive(self):
+        self.assertEqual(tl.install_seconds(1024 * 1024), 130)
+        self.assertGreater(tl.install_seconds(209 * 1024 * 1024), 2100)
+        self.assertEqual(tl.install_seconds(900 * 1024 * 1024), 3600)
 
 
 class HealthTest(ToolsCase):

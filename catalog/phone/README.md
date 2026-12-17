@@ -30,7 +30,9 @@ Builds come from Expo with the token in the secrets home named `expo-access-toke
 ## Settings
 
 `config/phone.json`, all optional: `{"device": "my-phone", "fixed_port": 5555, "cpus": 0.5, "memory_mib": 384}`.
-With `"fixed_port": null` only Android's encrypted wireless debugging is used, which works on Wi-Fi alone. The fixed port
+`"direct_port": 41641` publishes Tailscale's UDP port for the link and declares it public, so the server and phone can
+connect directly; through Tailscale's relays a large build can take many minutes. Run `steward firewall docker-sync`
+after enabling it. With `"fixed_port": null` only Android's encrypted wireless debugging is used, which works on Wi-Fi alone. The fixed port
 is open on every network the phone joins; it accepts only approved keys, and between server and phone Tailscale encrypts it.
 
 Xiaomi, Redmi and POCO: also switch on "USB debugging (Security settings)" and "Install via USB" in Developer options, and

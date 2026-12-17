@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install phone: its identities, image, container and the service that reconnects (D116). Usage: install [--dry-run]"""
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -39,7 +40,23 @@ def container(config: dict, image: str) -> list[str]:
             "--security-opt", "no-new-privileges", "--pids-limit", "256",
             "--cpus", str(config["cpus"]), "--memory", f"{config['memory_mib']}m",
             "-v", f"{home / 'phone-tailscale'}:/var/lib/tailscale", "-v", f"{home / 'phone-adb'}:/root/.android",
-            "-v", f"{phone.state_dir() / 'apks'}:/apks:ro", image]
+            "-v", f"{phone.state_dir() / 'apks'}:/apks:ro",
+            *(["-e", f"TS_PORT={config['direct_port']}", "-p", f"{config['direct_port']}:{config['direct_port']}/udp"]
+              if config["direct_port"] else []), image]
+
+
+def declare(port: int | None) -> bool:
+    """The direct port is public, so it is declared; Docker's firewall rules then let it through."""
+    path = paths.config_file("exposure")
+    if port is None or not path.exists():
+        return False
+    data = json.loads(path.read_text())
+    if any(p.get("proto") == "udp" and p.get("port") == port for p in data.get("public", [])):
+        return False
+    data.setdefault("public", []).append({"proto": "udp", "port": port, "why": "Tailscale for the phone link "
+                                          "(steward-phone): a direct path to the phone instead of a slow relay"})
+    path.write_text(json.dumps(data, indent=2) + "\n")
+    return True
 
 
 def main() -> int:
@@ -68,6 +85,9 @@ def main() -> int:
         (phone.state_dir() / "apks").mkdir(parents=True, exist_ok=True)
         run("docker", "rm", "-f", phone.CONTAINER, check=False)
         run(*container(config, image))
+        if declare(config["direct_port"]):
+            print(f"Declared udp {config['direct_port']} public. Let it through: steward firewall docker-sync "
+                  "--operator-approved \"...\"")
         services.ensure_budget(phone.CONTAINER, config["cpus"], config["memory_mib"])
         (UNITS / phone.WATCHER).write_text(UNIT)
         run("systemctl", "daemon-reload")
