@@ -5,7 +5,8 @@
 # The container and the watcher must run, the watcher must have looked in the
 # last 15 minutes, and the phone must be connected, away or paused. Reports a
 # phone that needs pairing, approval or debugging switched on, and a Tailscale
-# sign-in that ends within 14 days. Reads only what this server knows; the
+# sign-in that ends within 14 days, and, from the last health reading, low
+# storage, a hot battery or a security update older than May 2026. Reads only what this server knows; the
 # phone is not woken.
 import subprocess
 import sys
@@ -42,6 +43,8 @@ elif time.time() - link.get("checked", 0) > 900:
     report(phone.WATCHER, "has not looked at the phone for 15 minutes", f"Read: journalctl -u {phone.WATCHER}")
 if link.get("state") in phone.FIX:
     report("phone", phone.SAYS[link["state"]], phone.FIX[link["state"]])
+for subject, problem, fix in phone.health_problems(phone.health()):
+    report(subject, problem, fix)
 soon = (date.today() + timedelta(days=14)).isoformat()
 for who, day in phone.key_expiries(status, config):
     if day <= soon:

@@ -38,7 +38,8 @@ def container(config: dict, image: str) -> list[str]:
             "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun",
             "--security-opt", "no-new-privileges", "--pids-limit", "256",
             "--cpus", str(config["cpus"]), "--memory", f"{config['memory_mib']}m",
-            "-v", f"{home / 'phone-tailscale'}:/var/lib/tailscale", "-v", f"{home / 'phone-adb'}:/root/.android", image]
+            "-v", f"{home / 'phone-tailscale'}:/var/lib/tailscale", "-v", f"{home / 'phone-adb'}:/root/.android",
+            "-v", f"{phone.state_dir() / 'apks'}:/apks:ro", image]
 
 
 def main() -> int:
@@ -64,6 +65,7 @@ def main() -> int:
         run(str(STEWARD), "run", "--", "docker", "build", "-q", "-t", image, str(HERE / "link"))
         if run("docker", "network", "inspect", phone.NETWORK, check=False).returncode != 0:
             run("docker", "network", "create", phone.NETWORK)
+        (phone.state_dir() / "apks").mkdir(parents=True, exist_ok=True)
         run("docker", "rm", "-f", phone.CONTAINER, check=False)
         run(*container(config, image))
         services.ensure_budget(phone.CONTAINER, config["cpus"], config["memory_mib"])
@@ -74,7 +76,7 @@ def main() -> int:
     except (ConfigError, OSError, secretsindex.SecretError) as error:
         print(f"phone: {error}", file=sys.stderr)
         return 1
-    print("Installed the phone link. Next: steward phone signin, then steward phone pair <port> <code>.")
+    print("Installed the phone link. Next, if not done yet: steward phone signin, then steward phone pair <code>.")
     return 0
 
 

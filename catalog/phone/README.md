@@ -9,8 +9,13 @@ A lasting debugging link to the operator's Android phone over a private Tailscal
 | `steward phone signin / pair` | Join the Tailscale network; pair with the six-digit code on the phone (the pairing port is found by itself). |
 | `steward phone status / connect / info` | Where the link stands and what to do next; try now; battery, storage, Android version. |
 | `steward phone pause / resume` | Disconnect and stay off; start again. |
+| `steward phone build <app folder> [--wait]` | Finds the app's newest Android build on Expo (EAS), or waits for the one being built, then installs it, opens it, and reports whether it still runs after 20 seconds, any crash, and a screenshot. |
+| `steward phone install / open / close / logs` | An APK file; an app by its id; the app's log or the crash log. |
+| `steward phone ui / screenshot / tap / swipe / type / key` | What the screen shows, with the point to tap; a picture (kept 3 days, readable by root only); touch and keys. |
+| `steward phone shell -- <command>` | Anything else. Deleting, uninstalling, clearing data, restarting the phone or cutting its network needs `--operator-approved`. |
+| Health | Every 30 minutes, while connected: battery, temperature, storage and security update, for the check. |
 | `guards/raw-phone.py` | Stops agents from going around these commands into the container. |
-| Check `phone-link` | The link runs, is signed in, and waits for nothing from the operator. |
+| Check `phone-link` | The link runs, is signed in, and waits for nothing from the operator; storage, battery heat and the security update are fine. |
 
 ## What reconnects by itself
 
@@ -19,6 +24,8 @@ A lasting debugging link to the operator's Android phone over a private Tailscal
 | Wi-Fi or mobile data changes, the phone sleeps, the server restarts | Reconnects. |
 | The phone restarts | Android switches debugging off and closes the fixed port. The operator unlocks the phone and, on Wi-Fi, switches Wireless debugging on once. The link finds its new random port and sets the fixed port again. |
 | The phone forgets the server (revoked, factory reset) | Pair again; Android wants the code from its screen. |
+
+Builds come from Expo with the token in the secrets home named `expo-access-token`.
 
 ## Settings
 
