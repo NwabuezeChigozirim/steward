@@ -6,7 +6,7 @@ A lasting debugging link to the operator's Android phone over a private Tailscal
 |---|---|
 | Container `steward-phone` | Tailscale and Google's adb, both pinned and checked. It has its own network, publishes no port and refuses incoming connections, so only it can reach the phone and the phone cannot reach the server. |
 | `steward-phone-watch.service` | Every 20 seconds it asks whether the phone is still connected, and reconnects when it is not. It never wakes a connected phone for this more than once in 5 minutes. |
-| `steward phone signin / pair` | Join the Tailscale network; pair with the port and six-digit code on the phone. |
+| `steward phone signin / pair` | Join the Tailscale network; pair with the six-digit code on the phone (the pairing port is found by itself). |
 | `steward phone status / connect / info` | Where the link stands and what to do next; try now; battery, storage, Android version. |
 | `steward phone pause / resume` | Disconnect and stay off; start again. |
 | `guards/raw-phone.py` | Stops agents from going around these commands into the container. |

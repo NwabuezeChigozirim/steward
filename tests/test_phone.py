@@ -23,7 +23,7 @@ class FakePhone:
     def __init__(self):
         self.backend, self.online, self.paired, self.approved = "Running", True, True, True
         self.random_port, self.fixed_port, self.refuses_fixed = 41234, None, False
-        self.connected, self.calls = {}, []
+        self.connected, self.calls, self.pairing_port = {}, [], 39999
 
     def restart(self):
         self.random_port = self.fixed_port = None
@@ -42,7 +42,8 @@ class FakePhone:
         if command[:2] == ("tailscale", "status"):
             out = json.dumps({"BackendState": self.backend, "Self": {}, "Peer": {"a": {**PHONE, "Online": self.online}}})
         elif command[0] == "python3":
-            out = json.dumps({"tls": [self.random_port] if self.random_port and self.online else [], "plain": []})
+            out = json.dumps({"tls": [self.random_port] if self.random_port and self.online else [], "plain": [],
+                              "other": [8080, self.pairing_port] if self.pairing_port and self.online else []})
         elif command[:2] == ("adb", "connect"):
             state = self.state(int(command[2].rsplit(":", 1)[1]))
             if state:
@@ -53,7 +54,7 @@ class FakePhone:
         elif command[:2] == ("adb", "devices"):
             out = "List of devices attached\n" + "".join(f"{s}\t{v}\n" for s, v in self.connected.items())
         elif command[:2] == ("adb", "pair"):
-            self.paired = command[3] == "123456"
+            self.paired = command[3] == "123456" and command[2].endswith(f":{self.pairing_port}")
             out = "Successfully paired to phone" if self.paired else "Failed: wrong password"
         elif command[3] == "tcpip":
             self.connected = {}
@@ -197,13 +198,21 @@ class PairTest(PhoneCase):
     def test_pairing(self):
         self.fake.paired = False
         with self.assertRaisesRegex(ConfigError, "six-digit"):
-            phone.pair(self.config, 40000, "12ab")
+            phone.pair(self.config, "12ab")
         with self.assertRaisesRegex(ConfigError, "pairing failed"):
-            phone.pair(self.config, 40000, "999999")
+            phone.pair(self.config, "999999", 39999)
         with mock.patch.object(phone, "logs", return_value="failed to connect: Connection timed out"), \
                 self.assertRaisesRegex(ConfigError, "access rules"):
-            phone.pair(self.config, 40000, "999999")
-        phone.pair(self.config, 40000, "123456")
+            phone.pair(self.config, "999999", 39999)
+        self.assertEqual(phone.pair(self.config, "123456"), 39999)
+        self.assertEqual(self.pass_once(), "online")
+
+    def test_pairing_waits_for_the_screen(self):
+        self.fake.paired, self.fake.pairing_port = False, None
+        with self.assertRaisesRegex(ConfigError, "no pairing port"):
+            phone.pair(self.config, "123456", looks=2)
+        self.fake.pairing_port = 38888
+        self.assertEqual(phone.pair(self.config, "123456"), 38888)
         self.assertEqual(self.pass_once(), "online")
 
 
@@ -236,7 +245,7 @@ class ScanTest(unittest.TestCase):
         async def go():
             servers = [await asyncio.start_server(says(c), "127.0.0.1", 0) for c in (scan.STLS, scan.AUTH, None)]
             ports = [s.sockets[0].getsockname()[1] for s in servers]
-            found = {"tls": [], "plain": []}
+            found = {"tls": [], "plain": [], "other": []}
             for port in ports:
                 one = await scan.scan("127.0.0.1", port, port)
                 found = {k: found[k] + one[k] for k in found}
@@ -244,12 +253,12 @@ class ScanTest(unittest.TestCase):
                 server.close()
             return ports, found
         ports, found = asyncio.run(go())
-        self.assertEqual(found, {"tls": [ports[0]], "plain": [ports[1]]})
+        self.assertEqual(found, {"tls": [ports[0]], "plain": [ports[1]], "other": [ports[2]]})
 
 
 class CommandAndGuardTest(PhoneCase):
     def test_usage_and_status_before_anything_ran(self):
-        for words in ((), ("pair", "40000"), ("pair", "x", "123456"), ("dance",)):
+        for words in ((), ("pair",), ("pair", "x", "123456"), ("pair", "1", "2", "3"), ("dance",)):
             self.assertEqual(self.machine.run("phone", *words).returncode, 2, words)
         self.assertIn("not running", self.machine.run("phone", "status").stdout)
 
