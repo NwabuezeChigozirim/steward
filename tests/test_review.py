@@ -2,6 +2,7 @@ import json
 import os
 import subprocess
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from helpers import Machine
@@ -167,6 +168,27 @@ class ProposeTest(ReviewCase):
         subprocess.run(["git", "-C", str(self.machine.etc), "merge", "-q", "steward/rule-push-without-tests"],
                        check=True, capture_output=True)
         self.assertEqual(rv.mark_installed(rv.ledger()), ["push-without-tests"])
+
+    def test_proposal_starts_from_main_not_the_working_branch(self):
+        repo = self.machine.etc
+        for args in (["switch", "-q", "-c", "half-done"], ["commit", "-q", "--allow-empty", "-m", "unmerged work"]):
+            subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+        cases = {"block": [{"kind": "shell", "command": "git push origin main"}],
+                 "allow": [{"kind": "shell", "command": "git push origin main --tests-passed"}]}
+        rv.propose(self.entry, "codex", run=self.fake_agent(cases))
+        carried = subprocess.run(["git", "-C", str(repo), "log", "--format=%s", "main..steward/rule-push-without-tests"],
+                                 capture_output=True, text=True).stdout.splitlines()
+        self.assertEqual(len(carried), 1, carried)
+        self.assertTrue(carried[0].startswith("Propose rule push-without-tests"))
+
+    def test_dismissing_closes_the_pull_request(self):
+        self.entry.update(status="proposed", proposal="https://github.com/o/r/pull/7")
+        with mock.patch.object(rv.shutil, "which", return_value="/usr/bin/gh"), \
+                mock.patch.object(rv.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as ran:
+            self.assertEqual(rv.close_proposal(self.entry, "fixed already"), "https://github.com/o/r/pull/7")
+        self.assertEqual(ran.call_args.args[0][:4], ["gh", "pr", "close", "https://github.com/o/r/pull/7"])
+        self.entry["proposal"] = "branch steward/rule-x in /etc/steward"
+        self.assertEqual(rv.close_proposal(self.entry, "x"), "")
 
     def test_proposal_must_block_the_real_past_mistake(self):
         invented = {"block": [{"kind": "shell", "command": "git push upstream release"}], "allow": []}

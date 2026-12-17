@@ -217,8 +217,11 @@ def main(args: list[str]) -> int:
                       f"{rv.target_repository(entry)} on branch steward/rule-{entry['id']}, verify it and commit it")
                 return 0
             return 0 if propose_one(entry, review_agent(opts.agent)) else EXIT_FAILED
+        closed = rv.close_proposal(entry, opts.operator_approved)
         entry["status"] = "dismissed"
         rv.save(entry)
+        if closed:
+            print(f"Closed its proposal {closed} without merging; the branch is left as it was.")
         events.record_anywhere("manual", "steward", f"mistake type {entry['id']} dismissed; approval: "
                                f"{opts.operator_approved}")
         print(f"Dismissed {entry['id']}; it will not be proposed again.")
