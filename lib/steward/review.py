@@ -513,6 +513,29 @@ def restore_owner(repo: Path) -> None:
                 pass
 
 
+def base_branch(repo: Path) -> str:
+    """Where a proposal starts: the repository's main branch, never whatever happens to be checked out. A branch
+    cut from a working branch would carry its unmerged commits into the proposal (operator, 2026-12-17)."""
+    if git(repo, "remote", "get-url", "origin", check=False).returncode == 0:
+        git(repo, "fetch", "--quiet", "origin", check=False)
+    head = git(repo, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD", check=False).stdout.strip()
+    for candidate in ([head] if head else []) + ["origin/main", "origin/master", "main", "master"]:
+        if git(repo, "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}", check=False).returncode == 0:
+            return candidate
+    raise ConfigError(f"{repo} has no main branch (origin's default, main or master) to start a proposal from")
+
+
+def close_proposal(entry: dict, why: str) -> str:
+    """Close the draft pull request of a dismissed proposal; its branch is left for the operator."""
+    url = entry.get("proposal") or ""
+    if entry.get("status") != "proposed" or not re.match(r"https://github\.com/[^/]+/[^/]+/pull/\d+$", url) \
+            or not shutil.which("gh"):
+        return ""
+    closed = subprocess.run(["gh", "pr", "close", url, "--comment", f"Dismissed by the operator: {why}"],
+                            capture_output=True, text=True, timeout=120)
+    return url if closed.returncode == 0 else ""
+
+
 def propose(entry: dict, agent: str, run=run_agent) -> str:
     """Have the review agent write the fix on a branch in a separate worktree, verify it, commit it as the
     operator's change and open a draft pull request when the repository has a GitHub remote. Returns where
@@ -528,7 +551,8 @@ def propose(entry: dict, agent: str, run=run_agent) -> str:
         git(repo, "worktree", "remove", "--force", str(work), check=False)
         shutil.rmtree(work, ignore_errors=True)
     work.parent.mkdir(parents=True, exist_ok=True)
-    git(repo, "worktree", "add", "--quiet", "-b", branch, str(work))
+    base = base_branch(repo)
+    git(repo, "worktree", "add", "--quiet", "-b", branch, str(work), base)
     try:
         summary = run(agent, "write", proposal_prompt(entry), work).strip().splitlines()
         problems = verify_proposal(work, entry)
@@ -554,7 +578,8 @@ def propose(entry: dict, agent: str, run=run_agent) -> str:
     if "github.com" in remote and shutil.which("gh"):
         pushed = git(repo, "push", "--quiet", "-u", "origin", branch, check=False)
         if pushed.returncode == 0:
-            created = subprocess.run(["gh", "pr", "create", "--draft", "--head", branch, "--title",
+            created = subprocess.run(["gh", "pr", "create", "--draft", "--head", branch,
+                                      "--base", base.removeprefix("origin/"), "--title",
                                       f"Rule proposal: {entry['id']}", "--body",
                                       f"{entry['summary']}\n\nWrong: {entry['wrong']}\n\nRight: {entry['right']}\n\n"
                                       f"Seen {entry['count']} times. Merging is the operator's approval (D30)."],
