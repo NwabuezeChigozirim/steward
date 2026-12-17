@@ -139,6 +139,8 @@ class ProposeTest(ReviewCase):
     def fake_agent(self, cases):
         def run(agent, mode, text, cwd):
             self.assertEqual(mode, "write")
+            if text.startswith("Steward checked your change"):
+                return "Changed nothing."  # the fix round: this fake agent cannot do better
             self.assertIn("rules/guards/push-without-tests.py", text)
             (cwd / "rules" / "guards").mkdir(parents=True)
             (cwd / "rules" / "guards" / "push-without-tests.py").write_text(GUARD)
@@ -189,6 +191,28 @@ class ProposeTest(ReviewCase):
         self.assertEqual(ran.call_args.args[0][:4], ["gh", "pr", "close", "https://github.com/o/r/pull/7"])
         self.entry["proposal"] = "branch steward/rule-x in /etc/steward"
         self.assertEqual(rv.close_proposal(self.entry, "x"), "")
+
+    def test_a_rejected_draft_gets_one_chance_to_fix_it(self):
+        cases = {"block": [{"kind": "shell", "command": "git push origin main"}],
+                 "allow": [{"kind": "shell", "command": "git push origin main --tests-passed"}]}
+        first = self.fake_agent(cases)
+        prompts = []
+
+        def run(agent, mode, text, cwd):
+            prompts.append(text)
+            if len(prompts) == 1:
+                first(agent, mode, text, cwd)
+                guard = cwd / "rules" / "guards" / "push-without-tests.py"
+                guard.write_text(guard.read_text().replace('SUMMARY = "', 'SUMMARY = "' + "Very " * 20, 1))
+                return "Added a guard."
+            guard = cwd / "rules" / "guards" / "push-without-tests.py"
+            guard.write_text(guard.read_text().replace("Very " * 20, ""))
+            return "Shortened the summary."
+        self.assertIn("at most 80 characters", rv.proposal_prompt(self.entry))
+        rv.propose(self.entry, "codex", run=run)
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("longer than 80 characters", prompts[1])
+        self.assertTrue(self.branch_exists())
 
     def test_proposal_must_block_the_real_past_mistake(self):
         invented = {"block": [{"kind": "shell", "command": "git push upstream release"}], "allow": []}

@@ -25,7 +25,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from steward import events, paths
+from steward import commands, events, paths
 from steward.config import ConfigError
 
 KEYS = {"id", "summary", "wrong", "right", "scope", "ladder", "sensitive", "status", "count", "escaped", "agents", "evidence",
@@ -381,6 +381,18 @@ def _section(path: Path, heading: str) -> str:
     return text[start:end if end > 0 else None].strip()
 
 
+SUMMARY_RULES = (f"SUMMARY (and a check's or command's @summary) is one line of at most "
+                 f"{commands.MAX_SUMMARY_LENGTH} characters, starts with a capital letter and has no full stop at "
+                 "the end. Steward rejects the proposal otherwise.")
+FIX_ROUNDS = 1
+
+
+def fix_prompt(problems: list[str]) -> str:
+    return ("Steward checked your change and rejected it:\n" + "\n".join(f"- {p}" for p in problems[:10])
+            + "\n\nFix these in the same files, change nothing else, and do not commit. Finish with one line "
+              "describing the change.")
+
+
 def contract(ladder: str) -> str:
     """The standard a rule must follow, with a real example, put into the prompt: the agent works in its
     own folder and cannot be relied on to read the framework's files."""
@@ -390,9 +402,9 @@ def contract(ladder: str) -> str:
         parts = [_section(standard, "Guards"), "Example guard (core/guards/self-merge.py):\n```python\n"
                  + (framework / "core" / "guards" / "self-merge.py").read_text(encoding="utf-8") + "```",
                  "The event passed to check() has: kind (shell, edit, question, mcp, other), command (shell "
-                 "text), paths (edited files), prompt, cwd, agent."]
+                 "text), paths (edited files), prompt, cwd, agent.", SUMMARY_RULES]
     elif ladder == "check":
-        parts = [_section(standard, "Doctor checks"), "Example check (core/checks/todos-valid):\n```\n"
+        parts = [SUMMARY_RULES, _section(standard, "Doctor checks"), "Example check (core/checks/todos-valid):\n```\n"
                  + (framework / "core" / "checks" / "todos-valid").read_text(encoding="utf-8") + "```"]
     elif ladder == "command":
         parts = [_section(standard, "The header"), _section(standard, "What every command does"),
@@ -556,6 +568,10 @@ def propose(entry: dict, agent: str, run=run_agent) -> str:
     try:
         summary = run(agent, "write", proposal_prompt(entry), work).strip().splitlines()
         problems = verify_proposal(work, entry)
+        for _ in range(FIX_ROUNDS if problems else 0):
+            # One chance to correct what Steward's own checks found: a long summary sank two proposals (2026-12-17).
+            summary = run(agent, "write", fix_prompt(problems), work).strip().splitlines() or summary
+            problems = verify_proposal(work, entry)
         if problems:
             raise ConfigError("rejected the proposal: " + "; ".join(problems[:6]))
         for cache in list(work.rglob("__pycache__")):
