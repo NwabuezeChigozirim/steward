@@ -67,12 +67,13 @@ def install(opts) -> int:
         print(f"  {line}")
     print(f"Backups of replaced files: {folder}" if folder.exists() else "Nothing was replaced.")
     if installer.install_root() == Path("/"):  # an image or a test has no running systemd to enable a timer in
-        timer = subprocess.run([sys.executable, str(paths.framework_root() / "core" / "install" / "mistake-loop")],
-                               capture_output=True, text=True)
-        print(f"  {(timer.stdout or timer.stderr).strip().splitlines()[-1] if timer.stdout or timer.stderr else ''}")
-        if timer.returncode != 0:
-            print("steward apply: the nightly mistake review could not be installed", file=sys.stderr)
-            return EXIT_FAILED
+        for part, what in (("mistake-loop", "the nightly mistake review"), ("update-check", "the nightly update check")):
+            timer = subprocess.run([sys.executable, str(paths.framework_root() / "core" / "install" / part)],
+                                   capture_output=True, text=True)
+            print(f"  {(timer.stdout or timer.stderr).strip().splitlines()[-1] if timer.stdout or timer.stderr else ''}")
+            if timer.returncode != 0:
+                print(f"steward apply: {what} could not be installed", file=sys.stderr)
+                return EXIT_FAILED
     events.record_anywhere("manual", todos.current_agent(), f"steward apply --install: {len(changed)} files, "
                            f"{len(done)} plugins; approval: {opts.operator_approved}")
     return 0

@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+# @check    updates
+# @summary  Updates are checked nightly; no security fix or major update waits unseen
+#
+# Reads the last result of steward update check: it must be at most 2 days
+# old, every source must have answered, no security fix may wait more than 2
+# days unless the operator holds it, and major updates waiting for the
+# operator are listed.
+import sys
+
+from steward import updates
+from steward.checks import finding
+from steward.config import ConfigError
+
+try:
+    updates.settings()
+except ConfigError as error:
+    finding("config/updates.json", str(error), "Repair the file; change holds only with steward update hold")
+    sys.exit(1)
+found = updates.problems(updates.found())
+for subject, problem, fix in found:
+    finding(subject, problem, fix)
+sys.exit(1 if found else 0)
