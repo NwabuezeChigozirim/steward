@@ -8,6 +8,7 @@ clearing app data, restarting the phone or cutting its network needs the operato
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import time
 import urllib.error
@@ -102,25 +103,42 @@ def store_apk(source: Path) -> Path:
     """A copy of the APK where the link's container can read it; the newest few are kept."""
     if not source.is_file() or source.is_symlink():
         raise ConfigError(f"{source} is not a regular file")
-    if source.stat().st_size > APK_LIMIT or source.read_bytes()[:2] != b"PK":
+    with open(source, "rb") as handle:
+        magic = handle.read(2)
+    if source.stat().st_size > APK_LIMIT or magic != b"PK":
         raise ConfigError(f"{source} is not an APK (an APK is a zip file under 1 GiB)")
     apk_dir().mkdir(parents=True, exist_ok=True)
     target = apk_dir() / f"{int(time.time())}-{re.sub(r'[^A-Za-z0-9._-]', '_', source.name)}"
-    target.write_bytes(source.read_bytes())
+    if source.parent.resolve() == apk_dir().resolve():
+        source.replace(target)  # a download of ours: move it, a large build is not worth two copies
+    else:
+        shutil.copyfile(source, target)
     for old in sorted(apk_dir().glob("*.apk"), key=lambda p: p.stat().st_mtime)[:-KEEP_APKS]:
         old.unlink()
     return target
 
 
-def install(source: Path) -> str:
+def install_seconds(size: int) -> int:
+    """Time for the file to reach the phone even at 100 KB/s, as through a slow relay, plus two minutes for the
+    phone, which may ask the operator first."""
+    return min(120 + size // (100 * 1024), 3600)
+
+
+def install(source: Path, say=print) -> str:
     stored = store_apk(source)
-    result = adb("install", "-r", f"/apks/{stored.name}", timeout=300)
+    size = stored.stat().st_size
+    if size > 20 * 1024 * 1024:
+        say(f"  sending {size // (1024 * 1024)} MB to the phone; then it may ask on its screen to allow the install")
+    result = adb("install", "-r", f"/apks/{stored.name}", timeout=install_seconds(size))
     said = (result.stdout + result.stderr).strip()
     if "Success" not in said:
         hint = ""
-        if "INSTALL_FAILED_USER_RESTRICTED" in said or result.returncode == 124:
-            hint = (" The phone refused or waited for a tap: on Xiaomi, switch on Developer options > Install via USB, "
-                    "and accept the prompt on the screen.")
+        if result.returncode == 124:
+            hint = (" The file may still have been on its way (see steward phone status for a slow relay), or the "
+                    "phone waited for a tap on its screen.")
+        elif "INSTALL_FAILED_USER_RESTRICTED" in said:
+            hint = (" The phone refused: on Xiaomi, switch on Developer options > Install via USB, and allow the "
+                    "prompt on the screen.")
         elif "INSTALL_FAILED_UPDATE_INCOMPATIBLE" in said:
             hint = (" The installed copy is signed with another key; replacing it means uninstalling it first, which "
                     "deletes its data and needs the operator.")

@@ -2,10 +2,12 @@
 
 config/phone.json, all optional:
 
-    {"device": "my-phone", "fixed_port": 5555, "cpus": 0.5, "memory_mib": 384}
+    {"device": "my-phone", "fixed_port": 5555, "direct_port": null, "cpus": 0.5, "memory_mib": 384}
 
 device is the phone's name in Tailscale; without it, the only Android device there is used. fixed_port keeps the
 phone reachable on mobile data and across Wi-Fi changes until it restarts; null uses wireless debugging alone.
+direct_port publishes Tailscale's UDP port, declared public, so server and phone can talk directly instead of
+through Tailscale's relays, which can be slow; it needs steward firewall docker-sync after the install.
 
 The container steward-phone holds Tailscale and adb. Nothing else on the server is on the Tailscale network, no port
 is published, and it refuses every incoming connection. Both identities live in the secrets home: losing the adb key
@@ -25,7 +27,7 @@ from pathlib import Path
 from steward import events, paths
 from steward.config import ConfigError, read_optional
 
-KEYS = {"device", "fixed_port", "cpus", "memory_mib"}
+KEYS = {"device", "fixed_port", "direct_port", "cpus", "memory_mib"}
 CONTAINER = "steward-phone"
 IMAGE = "steward-phone"
 NETWORK = "steward-phone"
@@ -66,13 +68,16 @@ class Link:
 
 def settings() -> dict:
     path = paths.config_file("phone")
-    config = {"device": None, "fixed_port": 5555, "cpus": 0.5, "memory_mib": 384, **read_optional(path, KEYS)}
+    config = {"device": None, "fixed_port": 5555, "direct_port": None, "cpus": 0.5, "memory_mib": 384, **read_optional(path, KEYS)}
     if config["device"] is not None and (not isinstance(config["device"], str)
                                          or not re.match(r"^[A-Za-z0-9][A-Za-z0-9-]{0,62}$", config["device"])):
         raise ConfigError(f"{path}: device must be the phone's name in Tailscale")
     port = config["fixed_port"]
     if port is not None and (not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port < RANDOM_PORTS[0]):
         raise ConfigError(f"{path}: fixed_port must be from 1024 to {RANDOM_PORTS[0] - 1}, or null")
+    direct = config["direct_port"]
+    if direct is not None and (not isinstance(direct, int) or isinstance(direct, bool) or not 1024 <= direct <= 65535):
+        raise ConfigError(f"{path}: direct_port must be a UDP port from 1024 to 65535, or null")
     if not isinstance(config["cpus"], (int, float)) or isinstance(config["cpus"], bool) or not 0.1 <= config["cpus"] <= 4:
         raise ConfigError(f"{path}: cpus must be a number from 0.1 to 4")
     if not isinstance(config["memory_mib"], int) or isinstance(config["memory_mib"], bool) \

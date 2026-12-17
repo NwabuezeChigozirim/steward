@@ -89,7 +89,7 @@ class PhoneCase(unittest.TestCase):
 class SettingsTest(PhoneCase):
     def test_validation(self):
         for bad, fragment in (({"fixed_port": 80}, "fixed_port"), ({"fixed_port": 40000}, "fixed_port"),
-                              ({"device": "a b"}, "device"), ({"cpus": 9}, "cpus"), ({"other": 1}, "unknown")):
+                              ({"device": "a b"}, "device"), ({"cpus": 9}, "cpus"), ({"direct_port": 80}, "direct_port"), ({"other": 1}, "unknown")):
             self.machine.config("phone", json.dumps(bad))
             with self.subTest(bad), self.assertRaisesRegex(ConfigError, fragment):
                 phone.settings()
