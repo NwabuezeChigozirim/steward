@@ -60,6 +60,8 @@ class FakePhone:
             self.fixed_port = None if self.refuses_fixed else int(command[4])
         elif command[3] == "usb":
             self.fixed_port = None
+        elif command[3:5] == ("shell", "settings"):
+            out = "0\n" if command[5] == "get" else ""
         elif command[3:5] == ("shell", "echo"):
             alive = self.state(int(command[2].rsplit(":", 1)[1])) == "device"
             out, code = ("steward\n", 0) if alive else ("", 1)
@@ -73,7 +75,7 @@ class PhoneCase(unittest.TestCase):
         env = {"STEWARD_ETC": str(self.machine.etc), "STEWARD_STATE": str(self.machine.state)}
         self.fake = FakePhone()
         for patch in (mock.patch.dict(os.environ, env), mock.patch.object(phone, "inside", self.fake.inside),
-                      mock.patch.object(phone.time, "sleep")):
+                      mock.patch.object(phone.time, "sleep"), mock.patch.object(phone, "logs", return_value="")):
             patch.start()
             self.addCleanup(patch.stop)
         self.addCleanup(self.machine.close)
@@ -165,6 +167,13 @@ class WatcherTest(PhoneCase):
         self.step(1400)
         self.assertTrue([c for c in self.fake.calls if "echo" in c])
 
+    def test_the_seven_day_limit_is_turned_off_once(self):
+        self.step(1000)
+        self.assertTrue(phone.last()["kept"])
+        self.fake.connected = {}
+        self.step(1020)
+        self.assertFalse([c for c in self.fake.calls if "settings" in c])
+
     def test_a_phone_that_left_without_a_word_is_noticed(self):
         self.step(1000)
         self.fake.online = False
@@ -190,6 +199,9 @@ class PairTest(PhoneCase):
         with self.assertRaisesRegex(ConfigError, "six-digit"):
             phone.pair(self.config, 40000, "12ab")
         with self.assertRaisesRegex(ConfigError, "pairing failed"):
+            phone.pair(self.config, 40000, "999999")
+        with mock.patch.object(phone, "logs", return_value="failed to connect: Connection timed out"), \
+                self.assertRaisesRegex(ConfigError, "access rules"):
             phone.pair(self.config, 40000, "999999")
         phone.pair(self.config, 40000, "123456")
         self.assertEqual(self.pass_once(), "online")

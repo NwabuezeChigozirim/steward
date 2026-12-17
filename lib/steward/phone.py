@@ -107,7 +107,7 @@ def save(link: Link, now: float | None = None) -> dict:
     """Record the link's state, and an event when it changed."""
     now = now or time.time()
     before = last()
-    data = {**asdict(link), "checked": now, "since": before.get("since", now) if before.get("state") == link.state else now,
+    data = {**asdict(link), "kept": before.get("kept", False), "checked": now, "since": before.get("since", now) if before.get("state") == link.state else now,
             "last_online": now if link.state == "online" else before.get("last_online")}
     state_dir().mkdir(parents=True, exist_ok=True)
     temporary = state_dir() / "status.json.new"
@@ -281,7 +281,11 @@ class Watcher:
                 self.tries, self.next_try = 0, 0.0
                 save(reconnect(self.config), now)
             return
-        state = save(reconnect(self.config), now)["state"]
+        link = save(reconnect(self.config), now)
+        state = link["state"]
+        if state == "online" and not link.get("kept"):
+            link["kept"] = keep_allowed(link["serial"])
+            (state_dir() / "status.json").write_text(json.dumps(link, indent=2) + "\n", encoding="utf-8")
         if state in ("debugging-off", "needs-pairing", "needs-approval"):
             self.next_try, self.tries = now + wait_for_operator(self.tries), self.tries + 1
         else:
@@ -324,9 +328,18 @@ def pair(config: dict, port: int, code: str) -> None:
         raise ConfigError("pairing needs the port after the colon and the six-digit code, both from the phone's screen")
     result = inside("adb", "pair", f"{phone_address(config)}:{port}", code, timeout=40)
     if result.returncode != 0 or "successfully paired" not in result.stdout.lower():
+        if "timed out" in logs("2m"):
+            raise ConfigError("the phone never answered. Tailscale's access rules probably keep this server from "
+                              f"reaching it: allow {CONTAINER} to reach the phone on tcp 5555 and 30000-60999")
         said = (result.stdout + result.stderr).strip().splitlines()
         raise ConfigError(f"pairing failed ({said[-1] if said else 'no answer'}). Keep the pairing screen open and use "
                           "the port and code it shows now; they change each time")
+
+
+def logs(since: str) -> str:
+    """The link's own log; adb writes the real reason for a failure there, not to the command."""
+    result = subprocess.run(["docker", "logs", "--since", since, CONTAINER], capture_output=True, text=True, timeout=30)
+    return result.stdout + result.stderr
 
 
 def keep_allowed(serial: str) -> bool:
