@@ -273,6 +273,8 @@ class Watcher:
             # A real command every 5 minutes: adb can call a phone connected long after it left.
             if now - link["checked"] < 300:
                 return
+            if now - health().get("checked", 0) > 1800:
+                record_health(link["serial"], now)
             if answers(link["serial"]):
                 save(Link("online", link["detail"], link["serial"]), now)
                 return
@@ -394,6 +396,35 @@ def info(serial: str) -> dict:
     if result.returncode != 0:
         raise ConfigError("the phone did not answer; run steward phone connect")
     return parse_info(result.stdout)
+
+
+def health() -> dict:
+    try:
+        return json.loads((state_dir() / "health.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def record_health(serial: str, now: float | None = None) -> dict:
+    """Battery, storage and version, read at most every 30 minutes, so the check can tell without waking the phone."""
+    try:
+        facts = {**info(serial), "checked": now or time.time()}
+    except ConfigError:
+        return {}
+    (state_dir() / "health.json").write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
+    return facts
+
+
+def health_problems(facts: dict) -> list[tuple[str, str, str]]:
+    problems = []
+    if facts.get("storage_free_gb") is not None and facts["storage_free_gb"] < 2:
+        problems.append(("phone storage", f"only {facts['storage_free_gb']} GB free", "Free space on the phone"))
+    if facts.get("temperature") is not None and facts["temperature"] >= 45:
+        problems.append(("phone battery", f"is at {facts['temperature']} °C", "Let the phone cool down"))
+    if old_patch(facts.get("patch", "")):
+        problems.append(("phone security update", f"is from {facts['patch']}: before May 2026 others could enter "
+                         "wireless debugging without pairing", "Update the phone, or run: steward phone pause"))
+    return problems
 
 
 def old_patch(patch: str) -> bool:

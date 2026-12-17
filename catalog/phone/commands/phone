@@ -11,6 +11,13 @@
 #        steward phone info [--json]
 #        steward phone pause|resume
 #        steward phone watch       (the service that reconnects)
+#        steward phone install <file.apk>
+#        steward phone build <app folder> [--build ID] [--wait] [--minutes N]
+#        steward phone open|close|logs <app id> [--lines N] [--crashes]
+#        steward phone screenshot | ui [--json]
+#        steward phone tap <x> <y> | tap --text "<words>" | swipe <x1> <y1> <x2> <y2> [ms]
+#        steward phone type "<text>" | key <back|home|enter|...>
+#        steward phone shell [--operator-approved "<...>"] -- <command>
 #
 # signin joins this server's link to the operator's Tailscale network and
 # prints the address to approve it. pair needs the six-digit code from the
@@ -19,14 +26,25 @@
 # now instead of waiting for the watcher. info reads battery, storage and
 # version. pause disconnects, closes the fixed port on the phone and stays off
 # until resume.
+#
+# For agents: build takes the newest finished Android APK from Expo (EAS) for
+# the app in that folder, or waits for the one being built, installs it, opens
+# it, and reports whether it still runs, any crash, and a screenshot. ui lists
+# what the screen shows with the point to tap. Screenshots are kept 3 days.
+# Deleting, uninstalling, clearing data, restarting the phone or cutting its
+# network needs --operator-approved.
+import argparse
 import json
 import sys
 import time
+from pathlib import Path
 
 from steward import EXIT_FAILED, EXIT_USAGE, events, phone
+from steward import phonetools as tl
 from steward.config import ConfigError
 
-USAGE = "usage: steward phone status | signin | pair <code> [<port>] | connect | info | pause | resume"
+USAGE = ("usage: steward phone status | signin | pair <code> [<port>] | connect | info | pause | resume | install | "
+         "build | open | close | logs | screenshot | ui | tap | swipe | type | key | shell (steward help phone)")
 
 
 def ago(then: float | None) -> str:
@@ -50,10 +68,123 @@ def watch(config: dict) -> None:
         time.sleep(20)
 
 
+TOOLS = ("install", "build", "open", "close", "logs", "screenshot", "ui", "tap", "swipe", "type", "key", "shell")
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        print(f"steward phone: {message}", file=sys.stderr)
+        sys.exit(EXIT_USAGE)
+
+
+def tool_parser() -> Parser:
+    top = Parser(prog="steward phone", add_help=False)
+    actions = top.add_subparsers(dest="action", required=True, parser_class=Parser)
+    actions.add_parser("install", add_help=False).add_argument("apk", type=Path)
+    build = actions.add_parser("build", add_help=False)
+    build.add_argument("folder", type=Path)
+    build.add_argument("--build")
+    build.add_argument("--wait", action="store_true")
+    build.add_argument("--minutes", type=int, default=60)
+    for name in ("open", "close"):
+        actions.add_parser(name, add_help=False).add_argument("package")
+    log = actions.add_parser("logs", add_help=False)
+    log.add_argument("package", nargs="?")
+    log.add_argument("--lines", type=int, default=200)
+    log.add_argument("--crashes", action="store_true")
+    actions.add_parser("screenshot", add_help=False)
+    actions.add_parser("ui", add_help=False).add_argument("--json", action="store_true")
+    touch = actions.add_parser("tap", add_help=False)
+    touch.add_argument("point", nargs="*", type=int)
+    touch.add_argument("--text")
+    move = actions.add_parser("swipe", add_help=False)
+    move.add_argument("points", nargs="+", type=int)
+    actions.add_parser("type", add_help=False).add_argument("text")
+    actions.add_parser("key", add_help=False).add_argument("name")
+    run = actions.add_parser("shell", add_help=False)
+    run.add_argument("--operator-approved")
+    run.add_argument("command", nargs=argparse.REMAINDER)
+    return top
+
+
+def tools(args: list[str]) -> int:
+    opts = tool_parser().parse_args(args)
+    try:
+        if opts.action == "install":
+            tl.install(opts.apk.resolve())
+            print(f"  installed {opts.apk.name}")
+        elif opts.action == "build":
+            app = tl.project(opts.folder.resolve())
+            build = tl.choose(tl.builds(app["project"]), opts.build, opts.wait)
+            if opts.wait:
+                build = tl.wait_for(app["project"], build, opts.minutes)
+            print(f"  build {build['id'][:8]}: {build['buildProfile']}, version {build['appVersion']} "
+                  f"({build['appBuildVersion']}), commit {(build.get('gitCommitHash') or '?')[:7]}, "
+                  f"finished {(build.get('completedAt') or '')[:16].replace('T', ' ')}")
+            tl.install(tl.download(build))
+            print(f"  installed {app['package']}")
+            result = tl.try_build(app["package"])
+            print(f"  after 20 seconds: {'running' if result['running'] else 'NOT running'}"
+                  f"{'; it crashed:' if result['crash'] else '; no crash'}")
+            if result["crash"]:
+                print("\n".join("    " + line for line in result["crash"].splitlines()))
+            print(f"  screenshot: {result['screenshot']}")
+            return 0 if result["running"] and not result["crash"] else EXIT_FAILED
+        elif opts.action == "open":
+            tl.open_app(opts.package)
+        elif opts.action == "close":
+            tl.close_app(opts.package)
+        elif opts.action == "logs":
+            print(tl.logs(opts.package, max(1, min(opts.lines, 5000)), opts.crashes), end="")
+        elif opts.action == "screenshot":
+            print(tl.screenshot())
+            if tl.locked():
+                print("  the screen is locked: only the operator can unlock it")
+        elif opts.action == "ui":
+            elements = tl.ui()
+            if opts.json:
+                print(json.dumps(elements, indent=2))
+            for e in [] if opts.json else elements:
+                words = e["text"] or e["label"] or e["id"]
+                kind = "field" if e["edit"] else "button" if e["tap"] else "text"
+                print(f"  {e['x']:>5} {e['y']:>5}  {kind:<6} {words}{' [on]' if e['on'] else ''}")
+        elif opts.action == "tap":
+            if opts.text:
+                found = tl.find(tl.ui(), opts.text)
+                tl.tap(found["x"], found["y"])
+                print(f"  tapped '{found['text'] or found['label'] or found['id']}' at {found['x']} {found['y']}")
+            elif len(opts.point) == 2:
+                tl.tap(*opts.point)
+            else:
+                raise ConfigError("tap takes x and y, or --text \"<words on the screen>\"")
+        elif opts.action == "swipe":
+            if len(opts.points) not in (4, 5):
+                raise ConfigError("swipe takes x1 y1 x2 y2 and, if wanted, milliseconds")
+            tl.swipe(*opts.points[:4], opts.points[4] if len(opts.points) == 5 else 300)
+        elif opts.action == "type":
+            tl.type_text(opts.text)
+        elif opts.action == "key":
+            tl.key(opts.name)
+        elif opts.action == "shell":
+            command = " ".join(opts.command[1:] if opts.command[:1] == ["--"] else opts.command)
+            if not command:
+                raise ConfigError("shell takes a command after --")
+            result = tl.run_shell(command, opts.operator_approved)
+            print(result.stdout, end="")
+            print(result.stderr, end="", file=sys.stderr)
+            return result.returncode
+    except (ConfigError, OSError) as error:
+        print(f"steward phone: {error}", file=sys.stderr)
+        return EXIT_FAILED
+    return 0
+
+
 def main(args: list[str]) -> int:
     as_json = "--json" in args
     words = [a for a in args if a != "--json"]
     action = words[0] if words else ""
+    if action in TOOLS:
+        return tools(args)
     if action not in ("status", "signin", "pair", "connect", "info", "pause", "resume", "watch") \
             or not (len(words) in (2, 3) if action == "pair" else len(words) == 1) \
             or (action == "pair" and not all(w.isdigit() for w in words[1:])):
