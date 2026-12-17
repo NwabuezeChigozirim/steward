@@ -24,10 +24,11 @@ AGENT_LABELS = {"claude-code": "Claude Code", "codex": "Codex", "grok": "Grok", 
 DEFAULT_AGENTS = ["claude-code", "codex", "grok"]
 RECOMMENDED = ["workspaces", "exposure", "resource-limits", "tools", "health", "access", "toolbox", "backups"]
 HOSTING = ["coolify", "traefik", "authelia", "file-share"]
-EXTRAS = ["reverse-engineering", "private-web"]
+EXTRAS = ["reverse-engineering", "private-web", "phone"]
 # Installed in this order: each one's needs come before it, and backups last so they cover everything.
 ORDER = ["workspaces", "exposure", "resource-limits", "tools", "health", "access", "toolbox", "reverse-engineering",
-         "coolify", "traefik", "authelia", "file-share", "private-web", "backups"]
+         "coolify", "traefik", "authelia", "file-share", "private-web", "phone",
+         "backups"]
 # What bootstrap's own setup of a capability uses, beyond the capability's own requires.
 ALSO = {"access": ["exposure"], "backups": ["tools"], "coolify": ["exposure", "resource-limits"],
         "toolbox": ["workspaces"]}

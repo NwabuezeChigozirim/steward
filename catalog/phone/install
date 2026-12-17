@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""Install phone: its identities, image, container and the service that reconnects (D116). Usage: install [--dry-run]"""
+import hashlib
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1] / "lib"))
+from steward import paths, phone, secretsindex, services  # noqa: E402
+from steward.config import ConfigError  # noqa: E402
+
+UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
+STEWARD = paths.framework_root() / "bin" / "steward"
+UNIT = (f"[Unit]\nDescription=Steward: keep the phone link connected\nAfter=docker.service\nWants=docker.service\n\n"
+        f"[Service]\nExecStart={STEWARD} phone watch\nRestart=always\nRestartSec=15\nCPUQuota=25%\nMemoryMax=256M\n\n"
+        "[Install]\nWantedBy=multi-user.target\n")
+
+
+def run(*command: str, check: bool = True) -> subprocess.CompletedProcess:
+    result = subprocess.run(command, capture_output=True, text=True)
+    if check and result.returncode != 0:
+        raise ConfigError(f"{' '.join(command[:3])} failed: {(result.stderr or result.stdout).strip()[-300:]}")
+    return result
+
+
+def image_tag() -> str:
+    digest = hashlib.sha256()
+    for name in ("Dockerfile", "start.sh", "scan.py"):
+        digest.update((HERE / "link" / name).read_bytes())
+    return digest.hexdigest()[:12]
+
+
+def container(config: dict, image: str) -> list[str]:
+    home = paths.secrets_root()
+    return ["docker", "run", "-d", "--name", phone.CONTAINER, "--restart", "unless-stopped", "--network", phone.NETWORK,
+            "--cap-drop", "ALL", "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun",
+            "--security-opt", "no-new-privileges", "--pids-limit", "256",
+            "--cpus", str(config["cpus"]), "--memory", f"{config['memory_mib']}m",
+            "-v", f"{home / 'phone-tailscale'}:/var/lib/tailscale", "-v", f"{home / 'phone-adb'}:/root/.android", image]
+
+
+def main() -> int:
+    try:
+        config = phone.settings()
+    except ConfigError as error:
+        print(f"phone: {error}", file=sys.stderr)
+        return 3
+    image = f"{phone.IMAGE}:{image_tag()}"
+    if "--dry-run" in sys.argv[1:]:
+        print(f"Would build {image}, start the container {phone.CONTAINER} ({config['cpus']} CPUs, "
+              f"{config['memory_mib']} MiB, no published port) on its own network, keep its two identities in "
+              f"{paths.secrets_root()}, and start {phone.WATCHER}")
+        return 0
+    try:
+        known = {entry["name"] for entry in secretsindex.load()}
+        secretsindex.ensure_home()
+        for name, recovery in phone.SECRETS.items():
+            (paths.secrets_root() / name).mkdir(mode=0o700, exist_ok=True)
+            if name not in known:
+                run(str(STEWARD), "secret", "add", name, "--kind", "agent-login", "--location", name, "--recovery",
+                    recovery, "--used-by", phone.CONTAINER)
+        run(str(STEWARD), "run", "--", "docker", "build", "-q", "-t", image, str(HERE / "link"))
+        if run("docker", "network", "inspect", phone.NETWORK, check=False).returncode != 0:
+            run("docker", "network", "create", phone.NETWORK)
+        run("docker", "rm", "-f", phone.CONTAINER, check=False)
+        run(*container(config, image))
+        services.ensure_budget(phone.CONTAINER, config["cpus"], config["memory_mib"])
+        (UNITS / phone.WATCHER).write_text(UNIT)
+        run("systemctl", "daemon-reload")
+        run("systemctl", "enable", phone.WATCHER)
+        run("systemctl", "restart", phone.WATCHER)
+    except (ConfigError, OSError, secretsindex.SecretError) as error:
+        print(f"phone: {error}", file=sys.stderr)
+        return 1
+    print("Installed the phone link. Next: steward phone signin, then steward phone pair <port> <code>.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
