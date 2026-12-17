@@ -6,15 +6,16 @@
 #
 # Usage: steward phone status [--json]
 #        steward phone signin
-#        steward phone pair <port> <code>
+#        steward phone pair <code> [<port>]
 #        steward phone connect
 #        steward phone info [--json]
 #        steward phone pause|resume
 #        steward phone watch       (the service that reconnects)
 #
 # signin joins this server's link to the operator's Tailscale network and
-# prints the address to approve it. pair needs the port and six-digit code from
-# the phone's Wireless debugging > Pair device with pairing code. connect tries
+# prints the address to approve it. pair needs the six-digit code from the
+# phone's Wireless debugging > Pair device with pairing code; it finds the port
+# itself, or takes the one after the colon on that screen. connect tries
 # now instead of waiting for the watcher. info reads battery, storage and
 # version. pause disconnects, closes the fixed port on the phone and stays off
 # until resume.
@@ -25,7 +26,7 @@ import time
 from steward import EXIT_FAILED, EXIT_USAGE, events, phone
 from steward.config import ConfigError
 
-USAGE = "usage: steward phone status | signin | pair <port> <code> | connect | info | pause | resume"
+USAGE = "usage: steward phone status | signin | pair <code> [<port>] | connect | info | pause | resume"
 
 
 def ago(then: float | None) -> str:
@@ -54,7 +55,8 @@ def main(args: list[str]) -> int:
     words = [a for a in args if a != "--json"]
     action = words[0] if words else ""
     if action not in ("status", "signin", "pair", "connect", "info", "pause", "resume", "watch") \
-            or len(words) != (3 if action == "pair" else 1) or (action == "pair" and not words[1].isdigit()):
+            or not (len(words) in (2, 3) if action == "pair" else len(words) == 1) \
+            or (action == "pair" and not all(w.isdigit() for w in words[1:])):
         print(f"steward phone: {USAGE}", file=sys.stderr)
         return EXIT_USAGE
     try:
@@ -75,8 +77,9 @@ def main(args: list[str]) -> int:
                   f"Ask the operator to open this and approve 'steward-phone':\n\n  {url}\n\nThen, in Tailscale's admin "
                   "page under Machines, choose 'Disable key expiry' for steward-phone and for the phone.")
         elif action == "pair":
-            phone.pair(config, int(words[1]), words[2])
-            print("  paired")
+            if len(words) == 3 and len(words[2]) == 6 and len(words[1]) != 6:
+                words[1:] = [words[2], words[1]]  # the old order, port first, still works
+            print(f"  paired on port {phone.pair(config, words[1], int(words[2]) if len(words) == 3 else None)}")
             link = phone.save(phone.reconnect(config))
             show(link)
             if link["state"] == "online" and not phone.keep_allowed(link["serial"]):

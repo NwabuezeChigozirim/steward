@@ -49,7 +49,7 @@ SAYS = {
 }
 FIX = {
     "debugging-off": "On the phone, with Wi-Fi on: Settings > Developer options > Wireless debugging, switch it on",
-    "needs-pairing": "On the phone: Wireless debugging > Pair device with pairing code. Then: steward phone pair <port> <code>",
+    "needs-pairing": "On the phone: Wireless debugging > Pair device with pairing code. Then: steward phone pair <code>",
     "needs-approval": "On the phone: tick 'Always allow from this computer' and tap Allow",
     "signed-out": "Run: steward phone signin, and open the address it gives",
     "no-phone": "Install Tailscale on the phone and sign in to the same account. With several phones, set device in config/phone.json",
@@ -107,7 +107,7 @@ def save(link: Link, now: float | None = None) -> dict:
     """Record the link's state, and an event when it changed."""
     now = now or time.time()
     before = last()
-    data = {**asdict(link), "checked": now, "since": before.get("since", now) if before.get("state") == link.state else now,
+    data = {**asdict(link), "kept": before.get("kept", False), "checked": now, "since": before.get("since", now) if before.get("state") == link.state else now,
             "last_online": now if link.state == "online" else before.get("last_online")}
     state_dir().mkdir(parents=True, exist_ok=True)
     temporary = state_dir() / "status.json.new"
@@ -181,7 +181,7 @@ def scan(ip: str) -> dict:
     try:
         return json.loads(result.stdout)
     except ValueError:
-        return {"tls": [], "plain": []}
+        return {"tls": [], "plain": [], "other": []}
 
 
 def fix_port(serial: str, ip: str, port: int) -> Link:
@@ -281,7 +281,11 @@ class Watcher:
                 self.tries, self.next_try = 0, 0.0
                 save(reconnect(self.config), now)
             return
-        state = save(reconnect(self.config), now)["state"]
+        link = save(reconnect(self.config), now)
+        state = link["state"]
+        if state == "online" and not link.get("kept"):
+            link["kept"] = keep_allowed(link["serial"])
+            (state_dir() / "status.json").write_text(json.dumps(link, indent=2) + "\n", encoding="utf-8")
         if state in ("debugging-off", "needs-pairing", "needs-approval"):
             self.next_try, self.tries = now + wait_for_operator(self.tries), self.tries + 1
         else:
@@ -319,14 +323,46 @@ def phone_address(config: dict) -> str:
     return ip
 
 
-def pair(config: dict, port: int, code: str) -> None:
-    if not re.fullmatch(r"\d{6}", code) or not 1024 <= port <= 65535:
-        raise ConfigError("pairing needs the port after the colon and the six-digit code, both from the phone's screen")
-    result = inside("adb", "pair", f"{phone_address(config)}:{port}", code, timeout=40)
+def pair(config: dict, code: str, port: int | None = None, looks: int = 3) -> int:
+    """Pair with the code on the phone's screen. Without a port, look for the pairing port: it is the open port that
+    does not speak adb, and the screen may be opened a little after the command. Returns the port used."""
+    if not re.fullmatch(r"\d{6}", code) or (port is not None and not 1024 <= port <= 65535):
+        raise ConfigError("pairing needs the six-digit code from the phone's screen (and, if given, the port after the colon)")
+    ip = phone_address(config)
+    if port is not None:
+        return pair_at(ip, port, code)
+    tried: set[int] = set()
+    for _ in range(looks):
+        for candidate in scan(ip).get("other", []):
+            if candidate in tried:
+                continue
+            tried.add(candidate)
+            try:
+                return pair_at(ip, candidate, code)
+            except ConfigError as error:
+                if "access rules" in str(error):
+                    raise
+        time.sleep(5)
+    raise ConfigError("no pairing port answered. Open Wireless debugging > Pair device with pairing code on the phone, "
+                      "keep it open, and run this again with the code it shows")
+
+
+def pair_at(ip: str, port: int, code: str) -> int:
+    result = inside("adb", "pair", f"{ip}:{port}", code, timeout=40)
     if result.returncode != 0 or "successfully paired" not in result.stdout.lower():
+        if "timed out" in logs("2m"):
+            raise ConfigError("the phone never answered. Tailscale's access rules probably keep this server from "
+                              f"reaching it: allow {CONTAINER} to reach the phone on tcp 5555 and 30000-60999")
         said = (result.stdout + result.stderr).strip().splitlines()
         raise ConfigError(f"pairing failed ({said[-1] if said else 'no answer'}). Keep the pairing screen open and use "
                           "the port and code it shows now; they change each time")
+    return port
+
+
+def logs(since: str) -> str:
+    """The link's own log; adb writes the real reason for a failure there, not to the command."""
+    result = subprocess.run(["docker", "logs", "--since", since, CONTAINER], capture_output=True, text=True, timeout=30)
+    return result.stdout + result.stderr
 
 
 def keep_allowed(serial: str) -> bool:
