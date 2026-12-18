@@ -7,6 +7,8 @@ from pathlib import Path
 
 from helpers import Machine
 
+from unittest import mock
+
 from steward import backups as bk
 from steward import secretsindex
 from steward.config import ConfigError
@@ -209,3 +211,20 @@ class ManifestTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoHomeTest(BackupCase):
+    def test_restic_runs_without_a_home_folder(self):
+        cache = self.machine.state / "restic-cache"
+        seen = {}
+
+        def fake_run(command, **kwargs):
+            seen.update(kwargs["env"])
+            return subprocess.CompletedProcess(command, 0, "", "")
+        env = {k: v for k, v in os.environ.items() if k not in ("HOME", "XDG_CACHE_HOME", "RESTIC_CACHE_DIR")}
+        with mock.patch.dict(os.environ, {**env, "STEWARD_RESTIC_CACHE": str(cache)}, clear=True), \
+                mock.patch.object(bk.subprocess, "run", side_effect=fake_run), \
+                mock.patch.object(bk, "restic_binary", return_value="restic"):
+            bk.restic({"repository": "/x", "password_file": "k", "target_env": None}, "snapshots")
+        self.assertEqual(seen["RESTIC_CACHE_DIR"], str(cache))
+        self.assertTrue(cache.is_dir())
