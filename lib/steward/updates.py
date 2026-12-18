@@ -247,7 +247,7 @@ SOURCES = {"apt": from_apt, "npm": from_npm, "tool": from_tools, "platform": fro
 # The check -----------------------------------------------------------------------------------------------------
 
 def decide(entry: dict, config: dict) -> str:
-    """What happens to an update: auto (installs at night, from the next stage), ask (waits for the operator) or
+    """What happens to an update: auto (installs at night), ask (waits for the operator) or
     held (the operator holds it back)."""
     hold = config["hold"].get(entry["id"])
     if hold and hold.get("version") in (None, entry["latest"]):
