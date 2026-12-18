@@ -201,7 +201,17 @@ def restic(config: dict, *args: str, timeout: int = 6 * 3600, password_file: str
     env = dict(os.environ, **target_env(config))
     if password_file:
         env["RESTIC_PASSWORD_FILE"] = password_file
+    if not env.get("RESTIC_CACHE_DIR"):
+        # The nightly service starts without HOME, and restic then refuses to run at all (2026-12-17 and 18).
+        env["RESTIC_CACHE_DIR"] = str(cache_dir())
     return subprocess.run([restic_binary(), *args], capture_output=True, text=True, env=env, timeout=timeout)
+
+
+def cache_dir() -> Path:
+    """restic's cache: rebuildable, so it lives under /var/cache, not in the backups."""
+    folder = Path(os.environ.get("STEWARD_RESTIC_CACHE", "/var/cache/steward/restic"))
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return folder
 
 
 def host_name() -> str:
