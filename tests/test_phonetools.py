@@ -68,6 +68,10 @@ class OperatorTest(ToolsCase):
             self.assertFalse(tl.needs_operator(command), command)
         with self.assertRaisesRegex(ConfigError, "--operator-approved"):
             tl.run_shell("pm uninstall com.example", None)
+        with mock.patch.object(tl, "adb") as sent, mock.patch.object(tl.events, "record_anywhere") as noted:
+            tl.run_shell("pm uninstall com.example", "operator said yes")
+        self.assertEqual(sent.call_args.args, ("shell", "pm uninstall com.example"))
+        self.assertIn("operator said yes", noted.call_args.args[2])
 
     def test_app_ids_are_checked_before_they_reach_a_shell(self):
         for bad in ("com.x; rm -r /", "x", "com.x$(id)"):

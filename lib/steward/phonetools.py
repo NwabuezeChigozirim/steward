@@ -88,7 +88,7 @@ def run_shell(command: str, approved: str | None) -> subprocess.CompletedProcess
         raise ConfigError("this deletes something on the operator's phone or cuts it off from the link. Ask the "
                           "operator, then add --operator-approved \"<what they said>\"")
     if needs_operator(command):
-        events.record_anywhere("manual", "phone", f"phone shell with approval: {command[:200]}", approved=approved)
+        events.record_anywhere("manual", "phone", f"phone shell: {command[:200]}; approval: {approved[:200]}")
     return adb("shell", command, timeout=120)
 
 

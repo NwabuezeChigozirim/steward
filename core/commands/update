@@ -1,21 +1,32 @@
 #!/usr/bin/env python3
 # @command  update
-# @summary  Find updates for everything on the machine and show what happens to each
+# @summary  Find and install updates for everything on the machine, with rollback
 # @writes   yes
 # @risk     low
 #
 # Usage: steward update [list] [--json]
 #        steward update check
+#        steward update run [--dry-run]
+#        steward update install <id>... [--operator-approved "<what they said>"] [--dry-run]
 #        steward update hold <id> --why "<reason>" [--version V]
 #        steward update release <id>
 #
 # check looks for updates to system packages, global npm tools, registered
 # downloads, Coolify and the login gate, Steward itself, the pins in Steward's
 # own container recipes and MCP servers started with npx, and sorts each into
-# security, patch, minor or major (D120). A timer runs it nightly. list shows
-# the last check: auto updates install by themselves at night once installing
-# arrives (the next stage); ask waits for the operator (major updates, and pins
-# that live in Steward's repository); held is held back by the operator.
+# security, patch, minor or major (D120). list shows the last check: auto
+# updates install by themselves; ask waits for the operator (major updates, and
+# pins that live in Steward's repository); held is held back.
+#
+# run, nightly at 03:00, checks and then installs every auto update, one batch at
+# a time: Steward, npm tools, downloaded tools, system packages, Docker, the
+# gate, Coolify. Each batch saves a way back first (an update without one is
+# skipped), is checked (its version, no new failed service, no container that
+# stopped or turned unhealthy), and is rolled back and held at that version if
+# a check fails. Backups stay in /var/backups/steward/updates: two per part,
+# at most 14 days, at most 2 GiB; nothing runs with less than 10% disk free.
+# Changed pins are committed to the machine repository. install installs the
+# named updates now; one that waits for the operator needs --operator-approved.
 # hold and release change config/updates.json. Apps' own packages are not
 # touched: the operator updates them.
 import argparse
@@ -23,7 +34,7 @@ import json
 import sys
 
 from steward import EXIT_FAILED, EXIT_USAGE, events, paths, todos
-from steward import updates
+from steward import updates, updating
 from steward.config import ConfigError
 
 
@@ -49,6 +60,24 @@ def show(result: dict) -> None:
         print(f"\n  ! {source} could not be checked: {error}")
 
 
+def show_run(report: dict) -> None:
+    if not report:
+        return
+    outcomes = report.get("outcomes", [])
+    s = report["started"]
+    print(f"Last run {s[:4]}-{s[4:6]}-{s[6:8]} {s[9:11]}:{s[11:13]} UTC: "
+          f"{sum(o['result'] == 'installed' for o in outcomes)} installed, "
+          f"{sum(o['result'] == 'failed' for o in outcomes)} rolled back, "
+          f"{sum(o['result'] == 'skipped' for o in outcomes)} skipped")
+    for o in outcomes:
+        if o["result"] == "installed":
+            print(f"  installed {o['id']} {o['from']} -> {o['to']}")
+        else:
+            print(f"  {o['result']} {o['id']}: {o['why']}" + (f" ({o['undo']})" if o.get("undo") else ""))
+    if report.get("settings"):
+        print(f"  ! settings: {report['settings']}")
+
+
 def write_hold(change) -> None:
     path = paths.config_file("updates")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -71,8 +100,24 @@ def main(args: list[str]) -> int:
     hold.add_argument("--why", required=True)
     hold.add_argument("--version")
     actions.add_parser("release", add_help=False).add_argument("id")
+    running = actions.add_parser("run", add_help=False)
+    running.add_argument("--dry-run", action="store_true")
+    install = actions.add_parser("install", add_help=False)
+    install.add_argument("ids", nargs="+")
+    install.add_argument("--operator-approved")
+    install.add_argument("--dry-run", action="store_true")
     opts = parser.parse_args(args or ["list"])
     try:
+        if opts.action in ("run", "install"):
+            report = updating.run(getattr(opts, "ids", None), opts.dry_run, getattr(opts, "operator_approved", None))
+            if opts.dry_run:
+                for part, ids in report["plan"]:
+                    print(f"  {part}: {', '.join(ids)}")
+                print("Would install these, one batch at a time, each with a way back." if report["plan"]
+                      else "Nothing to install.")
+                return 0
+            show_run(report)
+            return EXIT_FAILED if any(o["result"] == "failed" for o in report["outcomes"]) else 0
         if opts.action == "check":
             show(updates.check())
             return 0
@@ -92,6 +137,7 @@ def main(args: list[str]) -> int:
         if getattr(opts, "json", False):
             print(json.dumps(result, indent=2))
         else:
+            show_run(updating.last_run())
             show(result)
         return 0
     except (ConfigError, OSError, ValueError) as error:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install update-check: a nightly timer that looks for updates (D120). Installing them comes in the next stage.
+"""Install update-check: a nightly timer that finds and installs updates (D120).
 Usage: install [--dry-run]"""
 import os
 import subprocess
@@ -12,11 +12,11 @@ from steward import paths  # noqa: E402
 UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
 STEWARD = paths.framework_root() / "bin" / "steward"
 HOME = paths.admin_home()  # gh and npm read their settings from here; a system service starts without HOME
-files = {UNITS / "steward-update.service": f"[Unit]\nDescription=Steward: look for updates\nAfter=network-online.target\n\n"
+files = {UNITS / "steward-update.service": f"[Unit]\nDescription=Steward: find and install updates\nAfter=network-online.target\n\n"
                                            f"[Service]\nType=oneshot\nEnvironment=HOME={HOME}\n"
                                            "Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
-                                           f"ExecStart={STEWARD} update check\nNice=10\nCPUQuota=50%\nMemoryMax=1G\n"
-                                           "TimeoutStartSec=30m\n",
+                                           f"ExecStart={STEWARD} update run\nNice=10\nCPUQuota=100%\nMemoryMax=2G\n"
+                                           "TimeoutStartSec=3h\n",
          UNITS / "steward-update.timer": "[Unit]\nDescription=Steward: update check nightly\n\n[Timer]\n"
                                          "OnCalendar=*-*-* 03:00\nRandomizedDelaySec=10m\nPersistent=true\n\n"
                                          "[Install]\nWantedBy=timers.target\n"}
@@ -25,10 +25,10 @@ if "--dry-run" in sys.argv[1:]:
     sys.exit(0)
 if all(path.is_file() and path.read_text() == content for path, content in files.items()) and subprocess.run(
         ["systemctl", "is-active", "--quiet", "steward-update.timer"]).returncode == 0:
-    print("The nightly update check is already installed.")
+    print("The nightly update run is already installed.")
     sys.exit(0)
 for path, content in files.items():
     path.write_text(content)
 subprocess.run(["systemctl", "daemon-reload"], check=True)
 subprocess.run(["systemctl", "enable", "--now", "steward-update.timer"], check=True)
-print("Installed update-check: updates are looked for nightly at 03:00.")
+print("Installed update-check: updates are found and installed nightly at 03:00.")
