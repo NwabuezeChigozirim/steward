@@ -75,6 +75,7 @@ docs/
 | `decisions` | The kept-decision register (D40–D44) |
 | `mistake` | Adds one redacted mistake by hand |
 | `review` | The daily mistake-loop review (D20–D23, D30–D31) |
+| `update` | Finds updates for everything on the machine, sorts them and shows what happens to each (D120) |
 | `hook` | Dry-runs a guard decision. Harness hooks call `steward-hook`, because exit 2 there means "block" and exit 2 from the CLI means usage |
 | `mcp-run` | Starts one local MCP server. It reads secret values at launch and writes none into a harness file. HTTP servers are not started here |
 | `new command` | Writes a command from the template |
@@ -125,6 +126,7 @@ A check follows the protocol in `command-standard.md`. `doctor` runs three sets:
 | `todos-valid` | Every to-do file |
 | `decisions-valid` | Every kept decision |
 | `mistake-review` | The nightly review is installed, succeeds and is not late (D112) |
+| `updates` | Updates are checked nightly; no security fix or major update waits unseen (D120) |
 | `agent-wiring` | The enforcement layer for each enabled harness is present |
 | `commit-authorship` | Git identity and the installed hooks match the machine repository. Moves in with commit-authorship |
 
