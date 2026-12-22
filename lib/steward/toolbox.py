@@ -14,6 +14,11 @@ command a fragment names gets a shim in /opt/steward-tools/toolbox/bin, linked i
 account, with the workspace root mounted at the same path, one shared home for caches and tool state, no
 capabilities, and the CPU, memory and process ceilings from config/toolbox.json. It never mounts /root, the
 secrets home, or the Docker socket.
+
+The network is bridge or none, from config/toolbox.json. A run may instead ask for `project:<slug>` (D-20261222-cddy):
+the default network of a registered, active project's own Compose stack, so a tool such as a browser can reach that
+project's development servers. It is asked for one run at a time, never set as the default, and it joins that one
+network only.
 """
 
 import hashlib
@@ -21,6 +26,7 @@ import json
 import os
 import pwd
 import re
+import subprocess
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +38,7 @@ REPOSITORY = "steward-toolbox"
 LABEL = "steward.toolbox"
 RUN_LABEL = "steward.toolbox.run"
 NETWORKS = ("bridge", "none")
+PROJECT_NETWORK = re.compile(r"^project:([a-z0-9][a-z0-9_-]{0,62})$")
 HOME_IN_CONTAINER = "/toolbox-home"
 DEFAULTS = {"network": "bridge", "cpus": 2.0, "memory_mib": 3072, "pids": 1024, "tmp_mib": 2048}
 HEADER = re.compile(r"^#\s*@(tool|purpose|command)\s+(.+?)\s*$")
@@ -233,13 +240,41 @@ def workdir(cwd: Path) -> Path:
     return here if here == root or root in here.parents else root
 
 
+def network_choice(value: str) -> str:
+    """A network a run may ask for: bridge, none, or project:<slug>. Checked again when the run starts."""
+    if value not in NETWORKS and not PROJECT_NETWORK.match(value):
+        raise ConfigError(f"network must be one of {', '.join(NETWORKS)}, or project:<slug>")
+    return value
+
+
+def project_network(slug: str, runner=subprocess.run) -> str:
+    """The default network of a registered, active project's own Compose stack, by its labels.
+
+    Refuses a folder that is not a registered project, an archived one, and a project whose stack is not up."""
+    from steward import workspaces as ws
+    folder = paths.workspaces_root() / slug
+    if not ws.project_file(folder).is_file():
+        raise ConfigError(f"{slug} is not a registered project (steward project list)")
+    if ws.load_project(folder)["status"] != "active":
+        raise ConfigError(f"{slug} is archived; a toolbox run joins only an active project's network")
+    result = runner(["docker", "network", "ls", "--filter", f"label=com.docker.compose.project={slug}",
+                     "--filter", "label=com.docker.compose.network=default", "--format", "{{.Name}}"],
+                    capture_output=True, text=True, timeout=30)
+    names = result.stdout.split() if result.returncode == 0 else []
+    if len(names) != 1:
+        raise ConfigError(f"{slug} has no running Compose stack with a default network; start its containers first"
+                          if not names else f"{slug} has {len(names)} default networks; expected one")
+    return names[0]
+
+
 def docker_args(command: list[str], cwd: Path, config: dict, image_name: str, uid: int, gid: int,
                 network: str | None = None, interactive: bool = True, tty: bool = False,
-                environ: dict | None = None) -> list[str]:
+                environ: dict | None = None, runner=subprocess.run) -> list[str]:
     environ = os.environ if environ is None else environ
-    network = network or environ.get("STEWARD_TOOLBOX_NETWORK") or config["network"]
-    if network not in NETWORKS:
-        raise ConfigError(f"network must be one of {', '.join(NETWORKS)}")
+    network = network_choice(network or environ.get("STEWARD_TOOLBOX_NETWORK") or config["network"])
+    project = PROJECT_NETWORK.match(network)
+    if project:
+        network = project_network(project.group(1), runner)
     root = str(paths.workspaces_root().resolve())
     args = ["docker", "run", "--rm", "--init", "--label", f"{RUN_LABEL}=1",
             "--user", f"{uid}:{gid}", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",

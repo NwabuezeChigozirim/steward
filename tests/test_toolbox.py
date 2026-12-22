@@ -147,6 +147,58 @@ class ContainerTest(Env):
         with self.assertRaises(ConfigError):
             self.args(self.machine.workspaces, network="host")
 
+    def project(self, name: str, status: str = "active") -> None:
+        folder = self.machine.workspaces / name / ".steward"
+        folder.mkdir(parents=True)
+        (folder / "project.json").write_text(json.dumps({
+            "name": name, "purpose": "A test project", "status": status, "owner": "operator",
+            "remote_required": False, "remote_why": "a test"}))
+
+    @staticmethod
+    def networks(*names: str, returncode: int = 0):
+        seen = []
+
+        def runner(argv, **_kwargs):
+            seen.append(argv)
+            return subprocess.CompletedProcess(argv, returncode, "\n".join(names) + "\n", "")
+        return runner, seen
+
+    def test_project_network_joins_that_projects_default_network_only(self):
+        self.project("demo")
+        runner, seen = self.networks("demo_default")
+        args = self.args(self.machine.workspaces, network="project:demo", runner=runner)
+        self.assertEqual(args[args.index("--network") + 1], "demo_default")
+        self.assertIn("label=com.docker.compose.project=demo", seen[0])
+        self.assertIn("label=com.docker.compose.network=default", seen[0])
+        # Asked for by the environment for one run is the same; the settings file can never make it the default.
+        args = self.args(self.machine.workspaces, environ={"STEWARD_TOOLBOX_NETWORK": "project:demo"}, runner=runner)
+        self.assertIn("--network demo_default", " ".join(args))
+        (self.machine.etc / "config").mkdir(exist_ok=True)
+        (self.machine.etc / "config" / "toolbox.json").write_text(json.dumps({"network": "project:demo"}))
+        with self.assertRaises(ConfigError):
+            tb.settings()
+
+    def test_project_network_refusals(self):
+        self.project("demo")
+        self.project("old", status="archived")
+        (self.machine.workspaces / "loose").mkdir()
+        runner, _seen = self.networks("demo_default")
+        for value in ("project:loose", "project:missing", "project:old", "project:../demo", "project:",
+                      "container:abc", "host", "demo_default"):
+            with self.assertRaises(ConfigError, msg=value):
+                self.args(self.machine.workspaces, network=value, runner=runner)
+        for runner, _seen in (self.networks(), self.networks("a_default", "b_default"),
+                              self.networks("demo_default", returncode=1)):
+            with self.assertRaises(ConfigError):
+                self.args(self.machine.workspaces, network="project:demo", runner=runner)
+
+    def test_network_choice(self):
+        for value in ("bridge", "none", "project:i4smart-v2"):
+            self.assertEqual(tb.network_choice(value), value)
+        for value in ("host", "project:Demo", "project:a b", "default"):
+            with self.assertRaises(ConfigError):
+                tb.network_choice(value)
+
     def test_shim(self):
         text = tb.shim_text("rea")
         self.assertTrue(text.startswith("#!/bin/sh\n"))

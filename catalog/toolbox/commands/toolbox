@@ -7,8 +7,8 @@
 # Usage: steward toolbox status
 #        steward toolbox list [--json]
 #        steward toolbox build [--with CAPABILITY]... [--dry-run]
-#        steward toolbox run [--network none|bridge] -- <command> [args...]
-#        steward toolbox shell [--network none|bridge]
+#        steward toolbox run [--network none|bridge|project:SLUG] -- <command> [args...]
+#        steward toolbox shell [--network none|bridge|project:SLUG]
 #        steward toolbox prune [--dry-run]
 #        steward toolbox exec <command> [args...]     (what the shims call)
 #
@@ -18,6 +18,8 @@
 # toolbox images older than the previous one. --with counts a capability that
 # is being enabled (its install runs before machine.json lists it). run and
 # exec start a container that is removed when the command ends (D106).
+# --network project:SLUG joins a registered, active project's own Compose
+# network for that one run, so a tool can reach its development servers.
 import argparse
 import json
 import os
@@ -38,6 +40,13 @@ class Parser(argparse.ArgumentParser):
     def error(self, message):
         print(f"steward toolbox: {message}", file=sys.stderr)
         sys.exit(EXIT_USAGE)
+
+
+def network_option(value: str) -> str:
+    try:
+        return tb.network_choice(value)
+    except ConfigError as error:
+        raise argparse.ArgumentTypeError(str(error)) from error
 
 
 def docker(*args: str, timeout: int = 120) -> subprocess.CompletedProcess:
@@ -157,6 +166,9 @@ def run_container(command: list[str], network: str | None, tty: bool) -> int:
     uid, gid, _user = tb.account()
     args = tb.docker_args(command, Path.cwd(), tb.settings(), current["image"], uid, gid, network=network,
                           interactive=True, tty=tty)
+    joined = args[args.index("--network") + 1]
+    if joined not in tb.NETWORKS:
+        events.record_anywhere("manual", todos.current_agent(), f"toolbox run joined network {joined}: {command[0]}")
     os.execvp("docker", args)
     return EXIT_FAILED
 
@@ -219,7 +231,7 @@ def main(args: list[str]) -> int:
     actions.add_parser("prune", add_help=False).add_argument("--dry-run", action="store_true")
     for name in ("run", "shell"):
         sub = actions.add_parser(name, add_help=False)
-        sub.add_argument("--network", choices=tb.NETWORKS)
+        sub.add_argument("--network", type=network_option, metavar="none|bridge|project:SLUG")
         if name == "run":
             sub.add_argument("command", nargs=argparse.REMAINDER)
     opts = parser.parse_args(args)
