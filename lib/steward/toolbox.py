@@ -17,8 +17,8 @@ secrets home, or the Docker socket.
 
 The network is bridge or none, from config/toolbox.json. A run may instead ask for `project:<slug>` (D-20261222-cddy):
 the default network of a registered, active project's own Compose stack, so a tool such as a browser can reach that
-project's development servers. It is asked for one run at a time, never set as the default, and it joins that one
-network only.
+project's development servers. It is asked for one run at a time with --network, never by the settings or by
+STEWARD_TOOLBOX_NETWORK (which could stay exported and widen every later run), and it joins that one network only.
 """
 
 import hashlib
@@ -247,23 +247,38 @@ def network_choice(value: str) -> str:
     return value
 
 
+def docker_names(args: list[str], runner) -> list[str]:
+    """The names a docker listing prints. A lookup that fails is an error, never an empty answer."""
+    try:
+        result = runner(["docker", *args], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ConfigError(f"could not ask Docker (docker {args[0]}): {error}") from error
+    if result.returncode != 0:
+        reason = result.stderr.strip() or f"exit status {result.returncode}"
+        raise ConfigError(f"could not ask Docker (docker {args[0]}): {reason}")
+    return result.stdout.split()
+
+
 def project_network(slug: str, runner=subprocess.run) -> str:
     """The default network of a registered, active project's own Compose stack, by its labels.
 
-    Refuses a folder that is not a registered project, an archived one, and a project whose stack is not up."""
+    Refuses a folder that is not a registered project, an archived one, and a project with no container running on
+    that network: Compose keeps the network after `docker compose stop`."""
     from steward import workspaces as ws
     folder = paths.workspaces_root() / slug
     if not ws.project_file(folder).is_file():
         raise ConfigError(f"{slug} is not a registered project (steward project list)")
     if ws.load_project(folder)["status"] != "active":
         raise ConfigError(f"{slug} is archived; a toolbox run joins only an active project's network")
-    result = runner(["docker", "network", "ls", "--filter", f"label=com.docker.compose.project={slug}",
-                     "--filter", "label=com.docker.compose.network=default", "--format", "{{.Name}}"],
-                    capture_output=True, text=True, timeout=30)
-    names = result.stdout.split() if result.returncode == 0 else []
+    names = docker_names(["network", "ls", "--filter", f"label=com.docker.compose.project={slug}",
+                          "--filter", "label=com.docker.compose.network=default", "--format", "{{.Name}}"], runner)
     if len(names) != 1:
-        raise ConfigError(f"{slug} has no running Compose stack with a default network; start its containers first"
+        raise ConfigError(f"{slug} has no Compose stack with a default network; start its containers first"
                           if not names else f"{slug} has {len(names)} default networks; expected one")
+    if not docker_names(["ps", "--filter", f"label=com.docker.compose.project={slug}",
+                         "--filter", f"network={names[0]}", "--filter", "status=running",
+                         "--format", "{{.Names}}"], runner):
+        raise ConfigError(f"{slug} has no running container on {names[0]}; start its containers first")
     return names[0]
 
 
@@ -271,7 +286,11 @@ def docker_args(command: list[str], cwd: Path, config: dict, image_name: str, ui
                 network: str | None = None, interactive: bool = True, tty: bool = False,
                 environ: dict | None = None, runner=subprocess.run) -> list[str]:
     environ = os.environ if environ is None else environ
-    network = network_choice(network or environ.get("STEWARD_TOOLBOX_NETWORK") or config["network"])
+    from_environ = environ.get("STEWARD_TOOLBOX_NETWORK")
+    if not network and from_environ and PROJECT_NETWORK.match(from_environ):
+        raise ConfigError("STEWARD_TOOLBOX_NETWORK takes only " + " or ".join(NETWORKS) + "; ask for a project's "
+                          f"network one run at a time: steward toolbox run --network {from_environ} -- <command>")
+    network = network_choice(network or from_environ or config["network"])
     project = PROJECT_NETWORK.match(network)
     if project:
         network = project_network(project.group(1), runner)
