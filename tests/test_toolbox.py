@@ -155,12 +155,16 @@ class ContainerTest(Env):
             "remote_required": False, "remote_why": "a test"}))
 
     @staticmethod
-    def networks(*names: str, returncode: int = 0):
+    def networks(*names: str, running: tuple = ("demo-web-1",), fails: str = ""):
+        """A docker that lists these networks and running containers; the subcommand in `fails` exits 1."""
         seen = []
 
         def runner(argv, **_kwargs):
             seen.append(argv)
-            return subprocess.CompletedProcess(argv, returncode, "\n".join(names) + "\n", "")
+            if argv[1] == fails:
+                return subprocess.CompletedProcess(argv, 1, "", "permission denied\n")
+            listed = names if argv[1] == "network" else running
+            return subprocess.CompletedProcess(argv, 0, "\n".join(listed) + "\n", "")
         return runner, seen
 
     def test_project_network_joins_that_projects_default_network_only(self):
@@ -170,9 +174,19 @@ class ContainerTest(Env):
         self.assertEqual(args[args.index("--network") + 1], "demo_default")
         self.assertIn("label=com.docker.compose.project=demo", seen[0])
         self.assertIn("label=com.docker.compose.network=default", seen[0])
-        # Asked for by the environment for one run is the same; the settings file can never make it the default.
-        args = self.args(self.machine.workspaces, environ={"STEWARD_TOOLBOX_NETWORK": "project:demo"}, runner=runner)
-        self.assertIn("--network demo_default", " ".join(args))
+        for expected in ("label=com.docker.compose.project=demo", "network=demo_default", "status=running"):
+            self.assertIn(expected, seen[1])
+
+    def test_project_network_is_only_ever_asked_for_by_the_flag(self):
+        self.project("demo")
+        runner, seen = self.networks("demo_default")
+        environ = {"STEWARD_TOOLBOX_NETWORK": "project:demo"}
+        with self.assertRaisesRegex(ConfigError, "--network project:demo"):
+            self.args(self.machine.workspaces, environ=environ, runner=runner)
+        self.assertEqual(seen, [])
+        # The flag still wins over whatever the environment holds.
+        args = self.args(self.machine.workspaces, network="none", environ=environ, runner=runner)
+        self.assertIn("--network none", " ".join(args))
         (self.machine.etc / "config").mkdir(exist_ok=True)
         (self.machine.etc / "config" / "toolbox.json").write_text(json.dumps({"network": "project:demo"}))
         with self.assertRaises(ConfigError):
@@ -187,9 +201,22 @@ class ContainerTest(Env):
                       "container:abc", "host", "demo_default"):
             with self.assertRaises(ConfigError, msg=value):
                 self.args(self.machine.workspaces, network=value, runner=runner)
-        for runner, _seen in (self.networks(), self.networks("a_default", "b_default"),
-                              self.networks("demo_default", returncode=1)):
-            with self.assertRaises(ConfigError):
+        for (runner, _seen), message in (
+                (self.networks(), "no Compose stack"),
+                (self.networks("a_default", "b_default"), "2 default networks"),
+                (self.networks("demo_default", running=()), "no running container on demo_default"),
+                (self.networks("demo_default", fails="network"), "could not ask Docker.*permission denied"),
+                (self.networks("demo_default", fails="ps"), "could not ask Docker.*permission denied")):
+            with self.assertRaisesRegex(ConfigError, message):
+                self.args(self.machine.workspaces, network="project:demo", runner=runner)
+
+        def missing(argv, **_kwargs):
+            raise FileNotFoundError("docker")
+
+        def slow(argv, **_kwargs):
+            raise subprocess.TimeoutExpired(argv, 30)
+        for runner in (missing, slow):
+            with self.assertRaisesRegex(ConfigError, "could not ask Docker"):
                 self.args(self.machine.workspaces, network="project:demo", runner=runner)
 
     def test_network_choice(self):

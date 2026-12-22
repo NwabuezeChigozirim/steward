@@ -19,7 +19,9 @@
 # is being enabled (its install runs before machine.json lists it). run and
 # exec start a container that is removed when the command ends (D106).
 # --network project:SLUG joins a registered, active project's own Compose
-# network for that one run, so a tool can reach its development servers.
+# network for that one run, so a tool can reach its development servers. The
+# project's containers must be running. STEWARD_TOOLBOX_NETWORK takes only none
+# or bridge.
 import argparse
 import json
 import os
