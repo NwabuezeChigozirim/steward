@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import unittest
@@ -10,7 +11,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from helpers import ROOT, Machine
+from helpers import BARRIER, ROOT, Machine
 
 from steward import access, agents, bootstrap as bs, coolify, gitpolicy, machine, paths
 from steward.bootstrap import answers, capabilities, common, harness, hosting, protect, repo, system
@@ -31,7 +32,8 @@ class BootstrapCase(unittest.TestCase):
                     "STEWARD_BIN_DIR": str(self.bin), "STEWARD_PROFILE_DIR": str(self.machine.home / "profile.d"),
                     "STEWARD_SYSTEM_ROOT": str(self.machine.home / "system"),
                     "STEWARD_WORKSPACES": str(self.machine.home / "projects"),
-                    "GIT_CONFIG_SYSTEM": "/dev/null", "GIT_CONFIG_GLOBAL": "/dev/null", "PATH": "/usr/bin:/bin"}
+                    "GIT_CONFIG_SYSTEM": "/dev/null", "GIT_CONFIG_GLOBAL": "/dev/null",
+                    "PATH": f"{BARRIER.name}:/usr/bin:/bin"}
         self.saved = {key: os.environ.get(key) for key in self.env}
         os.environ.update(self.env)
 
@@ -439,7 +441,8 @@ class RunTest(BootstrapCase):
         config = self.set_up_settings()
         output = io.StringIO()
         with mock.patch.object(bs, "STEPS", steps), mock.patch.object(bs, "steward", return_value=
-                subprocess.CompletedProcess([], doctor[0], doctor[1], "")) as command, redirect_stdout(output):
+                subprocess.CompletedProcess([], doctor[0], doctor[1], "")) as command, \
+                mock.patch.object(bs, "run"), redirect_stdout(output):
             self.doctor = command
             bs.execute(config, pause)
         return output.getvalue()
@@ -531,7 +534,10 @@ class CommandTest(BootstrapCase):
         script = ROOT / "install.sh"
         self.assertTrue(script.stat().st_mode & stat.S_IXUSR)
         self.assertEqual(subprocess.run(["sh", "-n", str(script)]).returncode, 0)
-        refused = subprocess.run([str(script)], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
+        # Always a copy: the script in /opt/steward would not refuse but set up this machine.
+        copy = self.machine.home / "install.sh"
+        shutil.copy2(script, copy)
+        refused = subprocess.run([str(copy)], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"})
         self.assertEqual(refused.returncode, 3)
         self.assertIn("/opt/steward" if os.geteuid() == 0 else "as root", refused.stderr)
 

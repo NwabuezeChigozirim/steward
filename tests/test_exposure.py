@@ -147,6 +147,12 @@ class EvaluateTest(unittest.TestCase):
         exposed = self.problems([host("panel.example.com", "private", open_paths=api)], self.file_routes(bad))
         self.assertTrue(any("panel-https" in p and "every path" in p for p in exposed))
 
+    def test_a_path_without_the_gate_is_reported_when_nothing_is_declared_open(self):
+        """With no open paths and no gate paths, every router with a path used to pass."""
+        settings = {**config([host("panel.example.com", "private")]), "gate_paths": []}
+        found = [p for _, p, _ in exposure.evaluate(settings, self.file_routes(), self.TODAY)]
+        self.assertTrue(any("panel-api-https" in p and "/api" in p for p in found), found)
+
     def test_labels_and_undeclared(self):
         routes = exposure.routes_from_labels({"web": {
             "traefik.enable": "true", "traefik.http.routers.web.rule": "Host(`shop.example.com`)",
