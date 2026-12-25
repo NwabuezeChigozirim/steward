@@ -195,7 +195,8 @@ class ResticTest(BackupCase):
         (secrets / "backup-machine.key").unlink()
         listed = subprocess.run([RESTIC, "snapshots", "--json"], capture_output=True, text=True,
                                 env=dict(os.environ, RESTIC_REPOSITORY=str(self.machine.backups / "restic"),
-                                         RESTIC_PASSWORD_FILE=str(password)))
+                                         RESTIC_PASSWORD_FILE=str(password),
+                                         RESTIC_CACHE_DIR=str(self.machine.home / "restic-cache")))
         self.assertEqual(listed.returncode, 0, listed.stderr)
         self.assertEqual(len(json.loads(listed.stdout)), 1)
         self.assertIn("already exists", self.cli("backup", "operator-key", "--recipient", f"{identity}.pub",

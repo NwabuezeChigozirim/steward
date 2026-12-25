@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from helpers import ROOT, Machine
+from helpers import BARRIER, ROOT, Machine
 
 ALLOWED_ADDRESSES = ("127.", "0.0.0.0", "192.0.2.", "198.51.100.", "203.0.113.")
 ALLOWED_EXACT = {"100.64.0.0"}  # the Tailscale address range itself; real tailnet addresses stay flagged
@@ -23,6 +23,18 @@ def tracked_text_files():
             yield path, path.read_text(encoding="utf-8")
         except (UnicodeDecodeError, FileNotFoundError):
             continue
+
+
+class BarrierTest(unittest.TestCase):
+    """The tests run on live machines, as root: they may read services, never change them."""
+
+    def test_changing_a_service_is_refused_and_reading_is_not(self):
+        for command in (["systemctl", "restart", "no-such-unit"], ["docker", "rm", "no-such-container"]):
+            if (Path(BARRIER.name) / command[0]).exists():
+                result = subprocess.run(command, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 97, command)
+                self.assertIn("tried to change this machine", result.stderr)
+                self.assertNotEqual(subprocess.run([command[0], "--version"], capture_output=True).returncode, 97)
 
 
 class RepositoryTest(unittest.TestCase):

@@ -1,4 +1,5 @@
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,33 @@ STEWARD = ROOT / "bin" / "steward"
 sys.path.insert(0, str(ROOT / "lib"))
 # steward run points STEWARD_HOME at the installed copy; the tests are about this one.
 os.environ.pop("STEWARD_HOME", None)
+
+# Tests may look at the machine they run on, never change it. These stand in front of the real commands and let only
+# reading through; a test that needs more brings its own fake, or patches the call.
+READ_ONLY = {
+    "systemctl": "show|status|cat|is-active|is-enabled|is-failed|is-system-running|list-units|list-unit-files|"
+                 "list-timers|--failed|--version",
+    "docker": "ps|inspect|images|image|version|info|logs|events|port|top|stats|--version",
+    "ufw": "status|version|--version",
+    "apt-get": "--version|download",
+}
+BARRIER = tempfile.TemporaryDirectory(prefix="steward-tests-")
+
+
+def _raise_barrier() -> None:
+    folder = Path(BARRIER.name)
+    for name, reading in READ_ONLY.items():
+        real = shutil.which(name)
+        if not real:
+            continue
+        path = folder / name
+        path.write_text(f'#!/bin/sh\ncase "$1" in\n  {reading}) exec {real} "$@" ;;\nesac\n'
+                        f'echo "a test tried to change this machine: {name} $*" >&2\nexit 97\n', encoding="utf-8")
+        path.chmod(0o755)
+    os.environ["PATH"] = f"{folder}{os.pathsep}{os.environ.get('PATH', os.defpath)}"
+
+
+_raise_barrier()
 
 VALID_HEADER = """#!/usr/bin/env bash
 # @command  {name}

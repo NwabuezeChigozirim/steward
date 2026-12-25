@@ -196,6 +196,7 @@ def live_routes() -> tuple[list[Route], list[str]]:
 
 
 def _covers(outer: list[str], inner: list[str]) -> bool:
+    """Whether a router for the outer paths catches every inner path. A router without paths catches everything."""
     if not outer:
         return True
     if not inner:
@@ -229,7 +230,7 @@ def evaluate(config: dict, routes: list[Route], today: date) -> list[tuple[str, 
             for route in host_routes:
                 if route.has(config["gate"]):
                     continue
-                if route.paths and _covers(allowed, route.paths):
+                if allowed and route.paths and _covers(allowed, route.paths):
                     continue
                 shadowed = any(g.has(config["gate"]) and g.priority > route.priority and _covers(g.paths, route.paths)
                                for g in host_routes)

@@ -157,7 +157,8 @@ class MachineRepositoryTest(Doctor):
         subprocess.run(["git", "init", "-q", etc], check=True)
         subprocess.run(["git", "-C", etc, "add", "-A"], check=True)
         subprocess.run(["git", "-C", etc, "-c", "user.name=t", "-c", "user.email=t@example.com",
-                        "commit", "-q", "-m", "x"], check=True)
+                        "commit", "-q", "-m", "x"], check=True,
+                       env=dict(os.environ, GIT_CONFIG_SYSTEM="/dev/null", GIT_CONFIG_GLOBAL="/dev/null"))
         self.assertEqual(self.status_of("machine-repository")[1]["status"], "pass")
 
 
