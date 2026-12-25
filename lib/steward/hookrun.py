@@ -10,7 +10,8 @@ import re
 import sys
 import time
 
-from steward import agents, decisions, events, finish, guards, habits, paths, recount, review, secretsindex, sessions, todos
+from steward import (agents, decisions, events, finish, guards, habits, paths, recount, review, rules, secretsindex,
+                     sessions, todos)
 from steward.hookio import AGENTS, EVENTS, context_output, parse
 from steward.redact import scrub
 from steward.shell import approved, calls, join_cwd, written
@@ -133,6 +134,9 @@ def session_start(agent: str, event, dry_run: bool) -> int:
                 handle.writelines(agents.claude_bearer_exports())
     summary = todo_summary(event.cwd)
     state = sessions.load(agent, event.session)
+    if event.raw.get("source") == "compact" and not dry_run:  # the rules it read may not have survived the summary
+        with sessions.change(agent, event.session) as saved:
+            saved["rules"] = []
     if agent in READS_PROMPT_CONTEXT and event.raw.get("source") in ("compact", "resume"):
         if state["waiting"] and state["brief"]:
             summary += f"\n\n{recount.WAITING}\n\n{state['brief']}"
@@ -152,6 +156,20 @@ def session_start(agent: str, event, dry_run: bool) -> int:
     return 0
 
 
+def unseen_rules(agent: str, event, dry_run: bool) -> str:
+    """The rules this tool call needs and the session has not seen, marked as seen. A subagent starts without them."""
+    if not event.session:
+        return ""  # nothing could remember that they were shown, so they would be shown for ever
+    using, asking = rules.used(event)
+    if not using and not asking:
+        return ""
+    who = str(event.raw.get("agent_id") or "")
+    with sessions.change(agent, "" if dry_run else event.session) as state:
+        missing = {name for name in using - asking if f"{who}/{name}" not in state["rules"]}
+        state["rules"] = sorted({*state["rules"], *(f"{who}/{name}" for name in using | asking)})
+    return rules.first_use(missing) if missing else ""
+
+
 def before_tool(agent: str, event, dry_run: bool) -> int:
     found = guards.discover()
     denials, errors = guards.evaluate(event, found)
@@ -164,8 +182,12 @@ def before_tool(agent: str, event, dry_run: bool) -> int:
                 events.record("override", agent, event.command, guard=guard.name, cwd=event.cwd,
                               session=event.session)
     if not denials:
+        unseen = unseen_rules(agent, event, dry_run)
         if dry_run:
-            print("allow")
+            print(f"would show rules first: {unseen}" if unseen else "allow")
+        elif unseen:  # not a mistake, so nothing is logged
+            print(unseen, file=sys.stderr)
+            return BLOCK
         return 0
     name, message = denials[0]
     if dry_run:

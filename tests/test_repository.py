@@ -68,6 +68,7 @@ class CapabilityFoldersTest(unittest.TestCase):
 
     def test_every_capability_is_valid(self):
         from steward import commands as cmds
+        from steward import contract
         from steward import guards as guard_module
         problems = []
         roots = [ROOT / "catalog", ROOT / "capabilities"]
@@ -82,7 +83,7 @@ class CapabilityFoldersTest(unittest.TestCase):
                     manifest = json.loads((folder / "capability.json").read_text())
                     if manifest.get("name") != name or not manifest.get("summary"):
                         problems.append(f"{name}: capability.json needs its own name and a summary")
-                    if set(manifest) - {"_note", "name", "summary", "requires", "settings", "slot"}:
+                    if set(manifest) - contract.KEYS - {"_note"}:
                         problems.append(f"{name}: capability.json has unknown keys")
                 except (OSError, ValueError) as error:
                     problems.append(f"{name}: capability.json unreadable: {error}")

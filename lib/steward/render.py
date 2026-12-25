@@ -12,7 +12,7 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from steward import VERSION, agents, commands, paths
+from steward import VERSION, agents, commands, paths, rules
 from steward.config import ConfigError, read_object
 
 POLICY_TARGET = "/var/lib/steward/AGENTS.md"
@@ -48,7 +48,12 @@ class Context:
 def build_context(config: agents.AgentsConfig) -> Context:
     root = paths.framework_root()
     policy = (root / "core" / "policy.md").read_text(encoding="utf-8")
+    listed = rules.index(config.mcp)
+    if listed:
+        policy += "\n" + listed
     for _name, capability in paths.enabled_capability_dirs():
+        if rules.on_demand(capability):
+            continue
         fragment = capability / "policy.md"
         if fragment.is_file():
             policy += "\n" + fragment.read_text(encoding="utf-8")

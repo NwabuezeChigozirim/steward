@@ -7,7 +7,7 @@
 # Usage: steward help [<name>] [--check] [--json]
 #
 #   steward help             list commands and doctor checks, grouped by where they come from
-#   steward help <name>      show one command or check in detail
+#   steward help <name>      show one command or check in detail, or a capability's rules and commands
 #   steward help --check     exit 1 if any command or check has an invalid header, a
 #                            duplicate name, or still holds the template's placeholder text
 #   steward help --json      print the listing as JSON
@@ -16,7 +16,7 @@ import sys
 
 from steward import EXIT_FAILED, EXIT_USAGE
 from steward import commands as cmds
-from steward import guards, paths
+from steward import guards, paths, rules
 
 
 def main(args: list[str]) -> int:
@@ -37,6 +37,15 @@ def main(args: list[str]) -> int:
     found = commands + checks
 
     if words:
+        root = dict(paths.enabled_capability_dirs()).get(words[0]) if len(words) == 1 else None
+        if root is not None and not as_json:
+            own = [c for c in commands if c.source == f"capability:{words[0]}"]
+            print(f"capability {words[0]}\n\n{rules.text(root)}\n")
+            for command in own:
+                print(f"  steward {command.name}: {command.summary}")
+            if words[0] not in by_name and words[0] not in check_names:
+                return 0
+            print()
         name, rest = cmds.resolve(words, by_name)
         if name is None and len(words) == 1 and words[0] in check_names:
             name, rest, by_name = words[0], [], check_names

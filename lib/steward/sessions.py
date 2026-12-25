@@ -2,11 +2,12 @@
 
 <state>/sessions/<agent>-<session>.json, readable only by root:
 
-    {"waiting": false, "since": "", "brief": "", "agreed": "", "touched": ["/path", ...], "told": ["/path", ...]}
+    {"waiting": false, "since": "", "brief": "", "agreed": "", "touched": ["/path", ...], "told": ["/path", ...],
+     "rules": ["<agent id>/coolify", ...]}
 
 waiting: a recount was asked for and the operator has not given the go-ahead. brief: the recount waiting for
 that go-ahead. agreed: the last recount the operator approved. touched: files the agent changed. told: the
-unfinished files it was already reminded about.
+unfinished files it was already reminded about. rules: the on-demand rules each agent of the session has seen (D123).
 """
 
 import contextlib
@@ -19,7 +20,7 @@ from pathlib import Path
 
 from steward import paths
 
-EMPTY = {"waiting": False, "since": "", "brief": "", "agreed": "", "touched": [], "told": []}
+EMPTY = {"waiting": False, "since": "", "brief": "", "agreed": "", "touched": [], "told": [], "rules": []}
 KEEP_DAYS = 30
 MAX_PATHS = 300
 

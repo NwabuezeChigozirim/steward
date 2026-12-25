@@ -86,7 +86,7 @@ docs/
 
 ### Policy
 
-`core/policy.md` is the whole always-loaded policy. Each enabled capability appends its `policy.md`, in name order. The machine repository's `rules/policy/*.md` is appended after that, in file-name order, so a machine rule can tighten a capability rule. Personal facts, including hostnames, belong in those files and in `config/`, not in the catalog. The proposed text is the current policy with one change: it no longer tells the agent to install tools with `steward tool add`. That sentence moves into the tools capability, which is optional, and the core policy must not name a command that may be absent. The ceilings sentence stays, because it is principle 11. `core/policy.md` is unchanged until this revision is approved and the build starts.
+`core/policy.md` is the whole always-loaded policy. After it comes a generated list of every enabled capability with its commands and when to use it, then each enabled capability's `policy.md`, in name order. A capability with `"rules": "on-demand"` in `capability.json` stays in that list but leaves its `policy.md` out: `steward help <name>` prints it, and the before-tool hook shows it once per session before the capability is first used (D123). The machine repository's `rules/policy/*.md` is appended after that, in file-name order, so a machine rule can tighten a capability rule. Personal facts, including hostnames, belong in those files and in `config/`, not in the catalog. The proposed text is the current policy with one change: it no longer tells the agent to install tools with `steward tool add`. That sentence moves into the tools capability, which is optional, and the core policy must not name a command that may be absent. The ceilings sentence stays, because it is principle 11. `core/policy.md` is unchanged until this revision is approved and the build starts.
 
 ### Hook engine
 
@@ -148,8 +148,8 @@ A capability is one folder (D25).
 
 ```
 <name>/
-  capability.json     # name, summary, requires, settings, optional slot
-  policy.md           # a few lines, appended when the capability is enabled
+  capability.json     # name, summary, requires, settings, optional slot, when, rules (always or on-demand)
+  policy.md           # a few lines, appended when the capability is enabled, or shown at first use
   README.md
   install             # executable, idempotent, accepts --dry-run
   uninstall           # executable, idempotent, accepts --dry-run
