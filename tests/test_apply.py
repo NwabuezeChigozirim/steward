@@ -135,15 +135,16 @@ class RenderTest(EnvironmentCase):
         self.assertEqual(targets["/AGENTS.md"].link, "/var/lib/steward/AGENTS.md")
 
     def test_machine_policy_follows_capability_policy(self):
-        (self.machine.etc / "machine.json").write_text(json.dumps({"name": "t", "capabilities": ["coolify"]}))
+        (self.machine.etc / "machine.json").write_text(json.dumps({"name": "t", "capabilities": ["access"]}))
         folder = self.machine.etc / "rules" / "policy"
         folder.mkdir(parents=True)
         (folder / "b-later.md").write_text("## Later rule\n- second\n")
         (folder / "a-first.md").write_text("## First rule\n- earlier\n")
         text = self.by_target(self.render()[1])["/var/lib/steward/AGENTS.md"].content
-        coolify = (ROOT / "catalog" / "coolify" / "policy.md").read_text().strip()
-        self.assertIn(coolify, text)
-        self.assertLess(text.index("## Coolify"), text.index("## First rule"))
+        access = (ROOT / "catalog" / "access" / "policy.md").read_text().strip()
+        self.assertIn(access, text)
+        self.assertLess(text.index("## What this machine can do"), text.index(access))
+        self.assertLess(text.index(access), text.index("## First rule"))
         self.assertLess(text.index("## First rule"), text.index("## Later rule"))
         self.assertIn("earlier", text)
         self.assertIn("second", text)

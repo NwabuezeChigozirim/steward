@@ -49,7 +49,6 @@ then the project's AGENTS.md or CLAUDE.md, then your judgment. Lower levels may 
 
 ## Learn
 - If you are doing by hand something that has been done before, propose a command: `steward new command`.
-- When the operator corrects you, log it: `steward mistake "<what went wrong>"`.
 
 ## Secrets and authorship
 - Never print, store or commit a secret value. `steward secret list` and `steward secret where <name>` say where one is kept. File secrets live only in the secrets home. Add one with `steward secret add`.

@@ -3,5 +3,9 @@
   "name": "phone",
   "summary": "Keep a debugging link to the operator's Android phone over Tailscale, and reconnect by itself",
   "requires": [],
-  "settings": ["phone"]
+  "settings": [
+    "phone"
+  ],
+  "when": "doing anything on the operator's Android phone: installing or testing an app build, screenshots, taps, logs, settings",
+  "rules": "on-demand"
 }

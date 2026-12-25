@@ -3,6 +3,10 @@
   "name": "coolify",
   "summary": "Workload platform: pinned versions, safe app creation, deploys with rollback",
   "requires": [],
-  "settings": ["platform"],
-  "slot": "workloads"
+  "settings": [
+    "platform"
+  ],
+  "slot": "workloads",
+  "when": "creating, deploying, updating or inspecting an app or website on this server, or anything about Coolify, its token or its dashboard",
+  "rules": "on-demand"
 }

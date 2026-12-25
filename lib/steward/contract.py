@@ -10,7 +10,8 @@ from steward import guards as guard_module
 from steward.config import ConfigError, read_object
 
 SLOTS = ("workloads", "ingress", "gate")
-KEYS = {"name", "summary", "requires", "settings", "slot"}
+KEYS = {"name", "summary", "requires", "settings", "slot", "when", "rules"}
+RULES = ("always", "on-demand")
 NAME = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 
 
@@ -45,6 +46,16 @@ def folder_problems(root: Path) -> list[str]:
             problems.append(f"{key} must be a list of names")
     if "slot" in data and data["slot"] not in SLOTS:
         problems.append(f"slot must be one of {', '.join(SLOTS)}")
+    if "when" in data and (not isinstance(data["when"], str) or not data["when"].strip() or data["when"].endswith(".")):
+        problems.append("when must be text without a full stop")
+    if data.get("rules", "always") not in RULES:
+        problems.append(f"rules must be one of {', '.join(RULES)}")
+    elif data.get("rules") == "on-demand":
+        # The hook shows such rules at the first use, so there must be something whose use it can see.
+        if not data.get("when"):
+            problems.append("on-demand rules need 'when': the policy then says only when to read them")
+        if not any((root / "commands").glob("*")) and not (root / "mcp.json").is_file():
+            problems.append("on-demand rules need a command or an MCP server of the capability's own")
     for required in ("policy.md", "README.md"):
         if not (root / required).is_file():
             problems.append(f"missing {required}")
