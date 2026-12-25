@@ -6,7 +6,6 @@ An enabled capability may also ship local MCP servers in its own mcp.json (D107)
 import json
 import os
 import re
-import shlex
 import shutil
 import subprocess
 import urllib.parse
@@ -149,15 +148,6 @@ def bearer_files() -> list[tuple[str, Path]]:
         variable, filename = next(iter(server.secret_env.items()))
         found.append((variable, root / filename))
     return found
-
-
-def claude_bearer_exports() -> list[str]:
-    """Shell lines that export each bearer from its file. The value is not written into the line."""
-    lines = []
-    for variable, path in bearer_files():
-        if path.is_file():
-            lines.append(f"export {variable}=\"$(tr -d '\\n' < {shlex.quote(str(path))})\"\n")
-    return lines
 
 
 def bearer_values() -> dict[str, str]:

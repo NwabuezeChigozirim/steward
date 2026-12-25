@@ -130,7 +130,6 @@ def session_start(agent: str, event, dry_run: bool) -> int:
         if env_file:
             with open(env_file, "a", encoding="utf-8") as handle:
                 handle.write(f"export STEWARD_AGENT={agent}\n")
-                handle.writelines(agents.claude_bearer_exports())
     summary = todo_summary(event.cwd)
     state = sessions.load(agent, event.session)
     if agent in READS_PROMPT_CONTEXT and event.raw.get("source") in ("compact", "resume"):
