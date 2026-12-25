@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    phone-link
 # @summary  The phone link runs, is signed in, and waits for nothing from the operator
+# @severity minor
 #
 # The container and the watcher must run, the watcher must have looked in the
 # last 15 minutes, and the phone must be connected, away or paused. Reports a

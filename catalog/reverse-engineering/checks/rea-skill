@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    rea-skill
 # @summary  REA's vendored skill matches UPSTREAM.json and the toolbox's REA version
+# @severity minor
 #
 # The skill agents get must be REA's own, unchanged, and from the same release
 # as the rea command in the toolbox (D107).

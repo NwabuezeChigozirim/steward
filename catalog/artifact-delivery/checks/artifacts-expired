@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    artifacts-expired
 # @summary  Every library file has a publish record, and expired ones are listed for removal
+# @severity minor
 #
 # Published files carry a record and an expiry (D89). Files past their expiry,
 # and files nobody recorded, are listed; removal needs the operator's approval.

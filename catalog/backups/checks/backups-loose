@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    backups-loose
 # @summary  No database dumps or backup files lie around outside the backup home
+# @severity minor
 #
 # Loose dumps hold data in the clear and are never thinned (D78). Each one is
 # moved into the backup home or deleted, one at a time, with the operator's OK.

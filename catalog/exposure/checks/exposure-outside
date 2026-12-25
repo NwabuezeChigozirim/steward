@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    exposure-outside
 # @summary  From outside, each host is gated, tailnet-only or public as declared
+# @severity urgent
 #
 # Requests each declared host as an outsider (no cookies, redirects not
 # followed). Private hosts must send visitors to the login gate, also with a

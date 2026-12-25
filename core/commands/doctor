@@ -7,7 +7,8 @@
 # Usage: steward doctor [<check>...] [--json] [--record] [--dry-run]
 #
 # Runs every doctor check (machine rules, capabilities, core), or only the
-# named ones. Each problem is printed with the way to fix it. It changes nothing
+# named ones. Problems come first, urgent ones at the top and minor ones last, each
+# with the way to fix it. A check's severity is in its header. It changes nothing
 # on the machine; --record writes only Steward's own result file (--dry-run skips that).
 #
 # Exit 0 when every check passed or was skipped; exit 1 when a check found a
@@ -47,18 +48,22 @@ def main(args: list[str]) -> int:
     results = []
     for entry in selected:
         if entry.name in duplicates:
-            results.append(protocol.Result(entry.name, entry.summary, "error", detail=duplicates[entry.name]))
+            results.append(protocol.Result(entry.name, entry.summary, "error", detail=duplicates[entry.name],
+                                           severity=entry.severity))
         else:
             results.append(protocol.run(entry))
 
+    results.sort(key=lambda r: r.rank)
+    found = [r for r in results if r.status in ("fail", "error")]
+    levels = {level: sum(r.severity == level for r in found) for level in cmds.SEVERITIES}
     counts = {status: sum(r.status == status for r in results) for status in LABELS}
     if record and not names:
         target = paths.state_root() / "doctor" / "last.json"
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_name(".last.json.tmp")
         temporary.write_text(json.dumps({"time": time.time(), "counts": counts,
-                                         "problems": [{"check": r.name, "status": r.status, "count": len(r.findings)}
-                                                      for r in results if r.status in ("fail", "error")]}) + "\n")
+                                         "problems": [{"check": r.name, "status": r.status, "severity": r.severity,
+                                                       "count": len(r.findings)} for r in found]}) + "\n")
         os.chmod(temporary, 0o644)
         os.replace(temporary, target)
     if as_json:
@@ -69,14 +74,15 @@ def main(args: list[str]) -> int:
             print("Not running as root: checks that need root are skipped.\n")
         width = max((len(r.name) for r in results), default=0)
         for result in results:
-            print(f"{LABELS[result.status]:<6} {result.name.ljust(width)}  {result.summary}")
+            level = f"[{result.severity}] " if result in found and result.severity != "normal" else ""
+            print(f"{LABELS[result.status]:<6} {result.name.ljust(width)}  {level}{result.summary}")
             if result.detail:
                 print(f"       {' ' * width}  {result.detail}")
             for item in result.findings:
                 print(f"       ! {item['subject']}: {item['problem']}")
                 print(f"         fix: {item['fix']}")
         print(f"\n{counts['pass']} passed, {counts['fail']} found problems, {counts['skip']} skipped, "
-              f"{counts['error']} broken")
+              f"{counts['error']} broken" + (f"; {levels['urgent']} urgent" if levels["urgent"] else ""))
     return EXIT_FAILED if counts["fail"] or counts["error"] else 0
 
 

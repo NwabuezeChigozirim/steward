@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    workspace-registry
 # @summary  Every workspace is a registered project with Git, a remote and no stale work
+# @severity minor
 #
 # Each folder in the workspace root has .steward/project.json (or is listed
 # under ignore with a reason). Active projects are Git repositories, have a

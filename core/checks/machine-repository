@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    machine-repository
 # @summary  The machine repository exists, is clean, and every settings file is valid
+# @severity minor
 #
 # The machine repository (default /etc/steward) must be a Git working tree.
 # Every .json file in it must hold one JSON object with no duplicate keys,

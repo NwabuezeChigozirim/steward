@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    gate-logins
 # @summary  The gate runs its pinned version; its owner has a password and a second factor
+# @severity urgent
 #
 # Reads the gate's own files: the container's image tag against the pin, the
 # owner's entry in the users file, and the owner's TOTP device or passkey in

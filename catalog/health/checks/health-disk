@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    health-disk
 # @summary  The root disk and its inodes have room, and will not fill up soon
+# @severity urgent
 #
 # Records a disk sample on each run and forecasts, from the last 30 days, how
 # many days remain until the root filesystem is full. Reports use above the

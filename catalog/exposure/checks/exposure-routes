@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    exposure-routes
 # @summary  Every routed host is declared, and each route matches its declared class
+# @severity urgent
 #
 # Reads the proxy's routes (container labels and dynamic files) and compares
 # them with exposure.json, working out which router wins for each host and

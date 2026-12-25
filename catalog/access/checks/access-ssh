@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    access-ssh
 # @summary  Live SSH settings match the Steward SSH profile
+# @severity urgent
 #
 # Compares `sshd -T` (the settings sshd really uses) with the profile and its
 # overrides in config/access.json. Needs root.

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    access-firewall
 # @summary  The firewall is on, guessing at SSH is stopped, and logins are watched
+# @severity urgent
 #
 # UFW must be active. SSH needs a LIMIT rule, unless it takes keys only and
 # fail2ban bans repeated failures; when fail2ban is enabled in
