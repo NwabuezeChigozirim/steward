@@ -110,9 +110,21 @@ def backup_folder(part: str, stamp: str) -> Path:
 def snapshot() -> dict:
     """What must not get worse: failed services, containers running, containers in trouble."""
     from steward import health
-    running = sh(["docker", "ps", "--format", "{{.Names}}"], 60, check=False).split()
-    return {"failed": sorted(health.failed_units(set())), "running": sorted(running),
+    return {"failed": sorted(health.failed_units(set())), "running": lasting_containers(),
             "troubled": sorted(name for name, _ in health.troubled_containers())}
+
+
+def lasting_containers() -> list[str]:
+    """Running containers that Docker starts again by itself. One that is removed when it ends, or has no restart
+    policy, is a single job (a toolbox command, a test run): it ends on its own and says nothing about an update."""
+    names = sh(["docker", "ps", "--format", "{{.Names}}"], 60, check=False).split()
+    lasting = []
+    for name in names:  # one at a time: a container that ends meanwhile must not hide the others
+        policy = sh(["docker", "inspect", "--type", "container", "--format",
+                     "{{.HostConfig.AutoRemove}} {{.HostConfig.RestartPolicy.Name}}", name], 60, check=False).split()
+        if len(policy) == 2 and policy[0] == "false" and policy[1] != "no":
+            lasting.append(name)
+    return sorted(lasting)
 
 
 def worse(before: dict, after: dict) -> list[str]:

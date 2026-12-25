@@ -91,6 +91,16 @@ class BatchTest(UpdatingCase):
         self.assertIn("container app stopped", outcomes[0]["why"])
         self.assertIn("rollback", Fake.log)
 
+    def test_only_containers_that_docker_restarts_count(self):
+        """2026-12-21: four toolbox runs ended during the nightly update, and Docker was rolled back for it."""
+        policies = {"app": "false unless-stopped\n", "db": "false always\n", "agitated_leakey": "true no\n",
+                    "one-off": "false no\n", "gone": "", "unset": "false \n"}
+
+        def fake(command, *_args, **_kwargs):
+            return "\n".join(policies) if command[1] == "ps" else policies[command[-1]]
+        with mock.patch.object(ug, "sh", fake):
+            self.assertEqual(ug.lasting_containers(), ["app", "db"])
+
     def test_no_way_back_means_no_update(self):
         Fake.fail_prepare = True
         outcomes = ug.run_batch("npm", [item("npm", "a")], "s", look=lambda: HEALTHY, settle_seconds=0)
