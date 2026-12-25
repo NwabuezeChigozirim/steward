@@ -47,7 +47,8 @@ def readme(context: Context) -> str:
         "## Data\n\n"
         "The plugin stores nothing and sends nothing off the machine. It only tells the agent to run "
         "local steward commands. A local MCP server is started through steward mcp-run. An HTTP MCP "
-        "server is a URL plus a bearer variable name. The token value is never written into this plugin.\n"
+        "server gets its bearer header from steward mcp-headers when Claude connects. The token value is never "
+        "written into this plugin.\n"
     )
 
 
@@ -92,8 +93,9 @@ def render(context: Context) -> list[Artifact]:
 
 def _mcp_entry(server, context) -> dict:
     if server.http:
-        variable = next(iter(server.secret_env))
-        return {"type": "http", "url": server.url, "headers": {"Authorization": f"Bearer ${{{variable}}}"}}
+        # Claude runs the helper at each connect. A ${VARIABLE} would be read from Claude's own environment, and what
+        # a session-start hook exports reaches only the commands Claude runs, never Claude itself.
+        return {"type": "http", "url": server.url, "headersHelper": f"{context.steward_bin} mcp-headers {server.name}"}
     return {"command": context.steward_bin, "args": ["mcp-run", server.name]}
 
 

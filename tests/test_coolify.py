@@ -1,9 +1,12 @@
 """Coolify install decisions: HTTP MCP, the exact pin, one token, and the operator steps."""
 
+import http.server
 import json
 import os
 import stat
 import subprocess
+import tempfile
+import threading
 import unittest
 from datetime import date
 from pathlib import Path
@@ -103,6 +106,46 @@ class DecisionTest(unittest.TestCase):
         self.assertIn("Project packages live in that app's container", policy)
 
 
+class ConnectionTest(unittest.TestCase):
+    def setUp(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                good = self.headers["Authorization"] == "Bearer good-token"
+                self.send_response(200 if good else 401)
+                self.end_headers()
+
+            def log_message(self, *_args):
+                pass
+        self.server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.folder = tempfile.TemporaryDirectory()
+        self.token = Path(self.folder.name) / "token"
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.folder.cleanup()
+
+    def test_the_check_opens_a_real_session(self):
+        url = f"http://127.0.0.1:{self.server.server_port}/mcp"
+        self.token.write_text("good-token\n")
+        self.assertEqual(coolify.mcp_problem(url, self.token), "")
+        self.token.write_text("old-token\n")
+        problem = coolify.mcp_problem(url, self.token)
+        self.assertIn("401", problem)
+        self.assertNotIn("old-token", problem)
+        self.assertIn("did not answer", coolify.mcp_problem("http://127.0.0.1:1/mcp", self.token))
+
+    def test_doctor_reports_it_but_setup_does_not_wait_for_it(self):
+        state = coolify.blank_state(
+            pin="4.7.6", running="4.7.6", installed=True, db_up=True, users=1, mcp_enabled=True, projects=1,
+            token_file=True, token_indexed=True, expiry_known=True, agents_json=True, mcp_entry_ok=True,
+            docker_note=True, root=True, mcp_problem="answered HTTP 401")
+        self.assertEqual([f["subject"] for f in coolify.doctor_findings(state)], ["coolify MCP connection"])
+        self.assertEqual(coolify.missing_steps(state), [])
+
+
 class HttpMcpTest(unittest.TestCase):
     def setUp(self):
         self.machine = Machine()
@@ -163,13 +206,11 @@ class HttpMcpTest(unittest.TestCase):
         claude = by_path["plugins/claude-code/steward/.mcp.json"]["coolify"]
         codex = by_path["plugins/codex/steward/mcp.json"]["coolify"]
         cursor = by_path["plugins/cursor/steward/mcp.json"]["coolify"]
-        self.assertEqual(claude["headers"]["Authorization"], "Bearer ${COOLIFY_TOKEN}")
+        self.assertTrue(claude["headersHelper"].endswith("steward mcp-headers coolify"))
+        self.assertNotIn("headers", claude)
         self.assertEqual(codex["type"], "streamable-http")
         self.assertTrue(codex["http_headers_helper"].endswith("mcp-headers coolify"))
         self.assertEqual(cursor["headers"]["Authorization"], "Bearer ${env:COOLIFY_TOKEN}")
-        export = agents.claude_bearer_exports()[0]
-        self.assertNotIn(secret, export)
-        self.assertIn("COOLIFY_TOKEN", export)
         self.assertEqual(agents.bearer_values()["COOLIFY_TOKEN"], secret)
 
     def test_mcp_url_in_settings_rejects_a_public_http_host(self):

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 # @check    coolify-mcp
-# @summary  Coolify MCP, the token, and the agents.json entry are in place
+# @summary  Coolify MCP accepts the token, and the agents.json entry is in place
 #
 # MCP is enabled, agents.json lists the HTTP entry, the one token file is indexed,
 # the API version matches the pin, and a near expiry is reported from Coolify or
-# from the expires date in the secrets index. Findings use the install steps.
+# from the expires date in the secrets index. It also opens a real MCP session with the
+# token, as an agent does. Findings use the install steps.
 import sys
 
 from steward import coolify

@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import date
 from pathlib import Path
@@ -107,6 +108,10 @@ FIX = {
         "Set coolify_admin_host in config/platform.json to the public HTTPS hostname, "
         "and declare that same host as class public in exposure.json."
     ),
+    "connection": (
+        "Check that Coolify runs (steward platform status) and that coolify-api.token is the token shown as active in "
+        "Coolify under Keys & Tokens. If it was replaced there, the operator recreates it and replaces the file."
+    ),
     "docker_note": (
         "Record that Steward did not pin Docker. Re-run steward capability enable coolify --pin <version>."
     ),
@@ -119,7 +124,7 @@ def blank_state(**over) -> dict:
         "users_without_2fa": [], "mcp_enabled": None, "team_mcp_off": False, "projects": None,
         "token_file": False, "token_indexed": False, "expiry_known": False, "expiry_near": False,
         "expiry_problem": "", "agents_json": False, "mcp_entry_ok": False, "allowed_ips_bad": False,
-        "admin_host_problem": "",
+        "admin_host_problem": "", "mcp_problem": "",
         "docker_note": False, "installed": False,
     }
     state.update(over)
@@ -418,6 +423,8 @@ def collect_state(config: dict, pin: str = "") -> dict:
     )
     if not index_exists and state["token_file"]:
         state["token_indexed"] = False
+    if state["token_file"] and state["mcp_enabled"] and not state["team_mcp_off"]:
+        state["mcp_problem"] = mcp_problem(mcp_url(config), token_path)
     return state
 
 
@@ -707,4 +714,24 @@ def doctor_findings(state: dict) -> list[dict]:
     elif not state["db_up"]:
         found.append({"subject": "coolify database", "problem": "did not answer", "fix": FIX["database"]})
     found.extend(operator_findings(state, assume_unseen=False))
+    if state["mcp_problem"]:
+        found.append({"subject": "coolify MCP connection", "problem": state["mcp_problem"], "fix": FIX["connection"]})
     return found
+
+
+def mcp_problem(url: str, token_path: Path, timeout: int = 10) -> str:
+    """Open an MCP session the way an agent does. Empty when Coolify accepts it. Never includes the token or the
+    reply, which can carry secrets."""
+    body = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "steward", "version": "1"}}}
+    try:
+        request = urllib.request.Request(url, data=json.dumps(body).encode(), headers={
+            "Authorization": f"Bearer {token_path.read_text(encoding='utf-8').strip()}",
+            "Content-Type": "application/json", "Accept": "application/json, text/event-stream"})
+        with urllib.request.urlopen(request, timeout=timeout):
+            return ""
+    except urllib.error.HTTPError as error:
+        refused = " (the token is not accepted)" if error.code in (401, 403) else ""
+        return f"answered HTTP {error.code}{refused}"
+    except (OSError, ValueError) as error:
+        return f"did not answer: {type(error).__name__}"
