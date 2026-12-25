@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    decisions-valid
 # @summary  Every kept decision, for the machine and every project, is valid
+# @severity minor
 #
 # Reads the machine repository's decisions/ and each project's
 # .steward/decisions/. Every file must have exactly the documented keys, an

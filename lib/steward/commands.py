@@ -7,6 +7,7 @@ NAME_PATTERN = re.compile(r"^[a-z][a-z0-9]*(-[a-z0-9]+)*$")
 MAX_NAME_LENGTH = 40
 MAX_SUMMARY_LENGTH = 80
 RISK_LEVELS = ("low", "medium", "high", "critical")
+SEVERITIES = ("urgent", "normal", "minor")  # for checks, most serious first
 HEADER_SCAN_LINES = 60
 TEMPLATE_MARKER = "Replace this paragraph:"
 
@@ -20,7 +21,7 @@ class Kind:
 
 
 COMMAND = Kind("command", ("command", "summary", "writes", "risk"), ("needs",), needs_usage=True)
-CHECK = Kind("check", ("check", "summary"), ("needs",), needs_usage=False)
+CHECK = Kind("check", ("check", "summary"), ("needs", "severity"), needs_usage=False)
 
 
 @dataclass
@@ -33,6 +34,7 @@ class Entry:
     writes: bool = False
     risk: str = ""
     needs: list[str] = field(default_factory=list)
+    severity: str = "normal"
     description: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     unfinished: bool = False
@@ -55,6 +57,8 @@ class Entry:
         }
         if self.kind is COMMAND:
             data.update(writes=self.writes, risk=self.risk)
+        else:
+            data.update(severity=self.severity)
         return data
 
 
@@ -135,6 +139,11 @@ def load(path: Path, source: str, kind: Kind = COMMAND) -> Entry:
 
     if kind.field in fields and fields[kind.field] != path.name:
         entry.problems.append(f"@{kind.field} is '{fields[kind.field]}' but the file is named '{path.name}'")
+    if "severity" in fields:
+        entry.severity = fields["severity"]
+        if entry.severity not in SEVERITIES:
+            entry.problems.append(f"@severity must be one of {', '.join(SEVERITIES)}")
+            entry.severity = "normal"
     if "summary" in fields:
         entry.summary = fields["summary"]
         entry.problems += summary_problems(entry.summary)

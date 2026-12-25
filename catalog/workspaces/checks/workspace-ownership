@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    workspace-ownership
 # @summary  The workspace account can edit every workspace, and the default ACL is in place
+# @severity minor
 #
 # The workspace root carries a default ACL that keeps new files editable by the
 # workspace account. Agents run as root, so files owned by root are normal; a

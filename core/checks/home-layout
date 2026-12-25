@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    home-layout
 # @summary  The administrator's home holds no loose files or folders
+# @severity minor
 #
 # Lists the top level of the administrator's home directory (hidden entries
 # are not checked). Anything not declared in config/layout.json is reported:

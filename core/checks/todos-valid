@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    todos-valid
 # @summary  Every to-do file, for the machine and every project, is valid
+# @severity minor
 #
 # Reads the machine repository's todo/ and each project workspace's
 # .steward/todo/. Every file must be a to-do with exactly the documented

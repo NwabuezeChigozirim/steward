@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    share-links
 # @summary  No share link outlives its expiry, and no share folder or route is left behind
+# @severity urgent
 #
 # A share link opens one file without the login gate until it expires (D89).
 # The timer removes expired links; this check catches anything it missed.

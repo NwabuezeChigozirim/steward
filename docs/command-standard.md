@@ -73,7 +73,7 @@ Commands receive `STEWARD_HOME` (framework), `STEWARD_ETC` (machine repository),
 
 ## Doctor checks
 
-A doctor check is also one executable file with a header, in `core/checks/`, `catalog/<name>/checks/`, the machine repository's `capabilities/<name>/checks/`, or its `rules/checks/`. Its header has `@check` (equal to the file name), `@summary`, an optional `@needs`, and a description of what is checked. It has no `@writes` or `@risk`: a check never changes anything.
+A doctor check is also one executable file with a header, in `core/checks/`, `catalog/<name>/checks/`, the machine repository's `capabilities/<name>/checks/`, or its `rules/checks/`. Its header has `@check` (equal to the file name), `@summary`, an optional `@needs`, an optional `@severity`, and a description of what is checked. `@severity` is `urgent` (someone could get in, a secret is out, or the machine is about to stop working), `normal` (the default) or `minor` (tidiness). Doctor lists urgent problems first, and the session line names them. It has no `@writes` or `@risk`: a check never changes anything.
 
 A check talks to `steward doctor` in one strict way:
 

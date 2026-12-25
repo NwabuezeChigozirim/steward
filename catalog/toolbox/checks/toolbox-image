@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    toolbox-image
 # @summary  The toolbox recipe is valid, its image is built, and its shims are in place
+# @severity minor
 #
 # Reads the recipe (D106): fragment problems, an image older than the recipe or
 # missing, shims that are missing or no longer linked, and the toolbox home.

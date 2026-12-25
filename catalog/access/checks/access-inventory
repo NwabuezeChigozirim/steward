@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    access-inventory
 # @summary  Every account that can log in and every authorized key is in the inventory
+# @severity urgent
 #
 # Lists accounts with a login shell and keys, sudo rights, or uid 0, and every
 # key in their authorized_keys, and compares them with config/access.json.

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    public-listeners
 # @summary  Only ports declared public listen on non-loopback addresses
+# @severity urgent
 #
 # Compares every TCP and UDP listener that is not on a loopback address, and
 # every Docker port published on a non-loopback address, with the ports

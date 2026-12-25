@@ -14,9 +14,11 @@ UNITS = Path(os.environ.get("STEWARD_SYSTEMD_DIR", "/etc/systemd/system"))
 STEWARD = paths.framework_root() / "bin" / "steward"
 
 
-def service(what: str, command: str, extra: str = "") -> str:
+def service(what: str, command: str, extra: str = "", ran: str = "") -> str:
+    """ran: exit codes that mean the command did its work. Doctor exits 1 when it finds a problem, and a failed unit
+    would then be one more problem, about itself."""
     return (f"[Unit]\nDescription=Steward: {what}\n{extra}\n[Service]\nType=oneshot\nExecStart={STEWARD} {command}\n"
-            "CPUQuota=50%\nMemoryMax=512M\n")
+            "CPUQuota=50%\nMemoryMax=512M\n" + (f"SuccessExitStatus={ran}\n" if ran else ""))
 
 
 def timer(what: str, schedule: str) -> str:
@@ -24,7 +26,7 @@ def timer(what: str, schedule: str) -> str:
 
 
 FILES = {
-    UNITS / "steward-doctor.service": service("run doctor and record the result", "doctor --record"),
+    UNITS / "steward-doctor.service": service("run doctor and record the result", "doctor --record", ran="1"),
     UNITS / "steward-doctor.timer": timer("run doctor every 3 hours", "OnBootSec=10min\nOnUnitActiveSec=3h"),
     UNITS / "steward-health-fix.service": service("safe automatic fixes", "health fix"),
     UNITS / "steward-health-fix.timer": timer("safe automatic fixes daily", "OnCalendar=*-*-* 04:17"),

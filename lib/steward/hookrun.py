@@ -48,8 +48,13 @@ def todo_summary(cwd: str = "") -> str:
             hours = int((_time.time() - record["time"]) // 3600)
             problems = record["counts"].get("fail", 0) + record["counts"].get("error", 0)
             if problems:
-                names = ", ".join(p["check"] for p in record["problems"][:4])
-                parts.append(f"doctor ({hours}h ago): {problems} checks found problems ({names}): steward doctor")
+                urgent = [p["check"] for p in record["problems"] if p.get("severity") == "urgent"]
+                if urgent:
+                    others = f", and {problems - len(urgent)} less urgent" if problems > len(urgent) else ""
+                    parts.append(f"doctor ({hours}h ago): URGENT {', '.join(urgent)}{others}: steward doctor")
+                else:
+                    names = ", ".join(p["check"] for p in record["problems"][:4])
+                    parts.append(f"doctor ({hours}h ago): {problems} checks found problems ({names}): steward doctor")
             if hours > 24:
                 parts.append(f"doctor has not run for {hours} hours")
         except (ValueError, KeyError, OSError):

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # @check    share-files
 # @summary  Every shared file has a record, and old revoked or expired copies are listed
+# @severity minor
 #
 # Reads the share store (D105): records that do not parse, folders no share
 # explains, active shares whose file is missing, and copies kept more than 30

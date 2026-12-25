@@ -12,7 +12,7 @@ import sys
 from dataclasses import dataclass, field
 
 from steward import paths
-from steward.commands import Entry
+from steward.commands import SEVERITIES, Entry
 
 SKIPPED = 3
 FINDING_KEYS = {"subject", "problem", "fix"}
@@ -35,14 +35,22 @@ class Result:
     status: str
     findings: list[dict] = field(default_factory=list)
     detail: str = ""
+    severity: str = "normal"
+
+    @property
+    def rank(self) -> int:
+        """Problems first, the most serious at the top; then what was skipped, then what passed."""
+        if self.status in ("fail", "error"):
+            return SEVERITIES.index(self.severity)
+        return len(SEVERITIES) + (self.status == "pass")
 
     def as_dict(self) -> dict:
-        return {"check": self.name, "summary": self.summary, "status": self.status,
+        return {"check": self.name, "summary": self.summary, "status": self.status, "severity": self.severity,
                 "findings": self.findings, "detail": self.detail}
 
 
 def run(entry: Entry) -> Result:
-    result = Result(entry.name, entry.summary, "error")
+    result = Result(entry.name, entry.summary, "error", severity=entry.severity)
     if not entry.valid:
         result.detail = "invalid header: " + "; ".join(entry.problems)
         return result

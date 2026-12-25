@@ -63,6 +63,22 @@ class ProtocolTest(Doctor):
         self.assertEqual((code, result["status"]), (1, "error"))
         self.assertIn("missing @summary", result["detail"])
 
+    def test_urgent_problems_come_first(self):
+        finding = """echo '{"subject": "x", "problem": "p", "fix": "f"}'\nexit 1\n"""
+        for name, level in (("a-minor", "minor"), ("b-plain", ""), ("c-urgent", "urgent"), ("d-odd", "loud")):
+            path = self.machine.add_check(name, finding)
+            if level:
+                path.write_text(path.read_text().replace("for the tests\n", f"for the tests\n# @severity {level}\n", 1))
+        self.machine.add_check("e-quiet", "exit 0\n")
+        result, data = self.doctor("e-quiet", "a-minor", "b-plain", "c-urgent", "d-odd")
+        self.assertEqual([(r["check"], r["severity"]) for r in data["results"]],
+                         [("c-urgent", "urgent"), ("b-plain", "normal"), ("d-odd", "normal"), ("a-minor", "minor"),
+                          ("e-quiet", "normal")])
+        self.assertIn("@severity must be one of", data["results"][2]["detail"])
+        text = self.machine.run("doctor", "e-quiet", "c-urgent").stdout
+        self.assertLess(text.index("[urgent]"), text.index("e-quiet"))
+        self.assertIn("1 urgent", text)
+
     def test_unknown_check(self):
         result = self.machine.run("doctor", "no-such-check")
         self.assertEqual(result.returncode, 2)

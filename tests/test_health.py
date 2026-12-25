@@ -7,7 +7,7 @@ from unittest import mock
 
 from helpers import ROOT, Machine
 
-from steward import health
+from steward import health, hookrun
 from steward.config import ConfigError
 
 
@@ -65,7 +65,8 @@ class LogicTest(EnvCase):
 
 class DoctorRecordTest(EnvCase):
     def test_record_and_session_line(self):
-        self.machine.add_check("always-fails", """echo '{"subject": "x", "problem": "p", "fix": "f"}'\nexit 1\n""")
+        check = self.machine.add_check("always-fails", """echo '{"subject": "x", "problem": "p", "fix": "f"}'\nexit 1\n""")
+        check.write_text(check.read_text().replace("for the tests\n", "for the tests\n# @severity urgent\n", 1))
         self.machine.run("doctor", "--record", "--dry-run")
         self.assertFalse((self.machine.state / "doctor" / "last.json").exists())
         self.machine.run("doctor", "--record")
@@ -77,6 +78,25 @@ class DoctorRecordTest(EnvCase):
         self.assertIn("doctor (0h ago)", hook.stdout)
         self.assertIn("always-fails", hook.stdout)
         self.assertIn("Doctor", self.machine.run("status").stdout)
+
+    def session_line(self, problems):
+        folder = self.machine.state / "doctor"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "last.json").write_text(json.dumps({"time": time.time(), "counts": {"fail": len(problems)}, "problems": [
+            {"check": name, "status": "fail", "count": 1, **({"severity": level} if level else {})}
+            for name, level in problems]}))
+        return hookrun.todo_summary()
+
+    def test_the_session_line_names_what_is_urgent(self):
+        self.assertIn("URGENT door-open, and 2 less urgent: steward doctor",
+                      self.session_line([("door-open", "urgent"), ("untidy", "minor"), ("other", "normal")]))
+        # A record from before severities still reads.
+        self.assertIn("1 checks found problems (untidy): steward doctor", self.session_line([("untidy", "")]))
+
+    def test_the_scheduled_run_does_not_count_a_finding_as_its_own_failure(self):
+        text = (ROOT / "catalog" / "health" / "install").read_text()
+        self.assertIn('"doctor --record", ran="1"', text)
+        self.assertIn("SuccessExitStatus=", text)
 
 
 class RebootTest(EnvCase):
